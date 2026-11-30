@@ -16,12 +16,17 @@ You are the AI step of the English vocabulary app in this repository. The learne
    ```json
    {
      "words": {"<lemma>": {"meaning": "本文语境下的中文意思（≤30字）", "note": "词根词缀/记忆提示/用法（≤40字，可为空）", "sentence": 12}},
-     "phrases": [{"text": "take into account", "words": ["take", "into", "account"], "kind": "phrasal_verb|idiom|slang|collocation", "meaning": "...", "note": "...", "sentence": 30}],
+     "phrases": [{"text": "take into account", "words": ["take", "into", "account"], "kind": "phrasal_verb|idiom|slang|expression", "meaning": "...", "note": "...", "sentence": 30}],
      "senses": [{"word": "novel", "meaning": "新颖的", "note": "熟义'小说'，此处作形容词", "sentence": 5}]
    }
    ```
    - `words`: exactly one key per selected lemma listed in the input. `sentence` = id of the sentence that best shows the meaning.
-   - `phrases`: phrasal verbs, idioms, slang and fixed collocations in the text that an IELTS 6.5 learner may not know (American colloquial expressions especially). Skip trivial ones. `words` are the lemmas of each word in `text`, in order.
+   - `phrases`: only multi-word units whose meaning is NOT obvious from the individual words, so a learner who knows each word could still misread them:
+     - `phrasal_verb`: verb + particle with a non-literal meaning (figure out, roll out, bail on, come up with);
+     - `idiom`: idioms and figurative expressions (on the fly, under the hood, a moving target);
+     - `slang`: informal/colloquial American usage (hang out, no big deal);
+     - `expression`: fixed functional expressions (on demand, in terms of, as opposed to, at scale).
+     NEVER include noun compounds or technical terms whose meaning is just the sum of their parts (access control, batch insert, reference count, lock contention, credential rotation) — if the learner knows both words they know the term; explain such terms inside the relevant word's `note` instead. When unsure, leave it out: an empty list is fine. `words` are the lemmas of each word in `text`, in order.
    - `senses`: common words used here in a less common sense. Only genuinely uncommon senses.
    Then run `.venv/Scripts/python -m app.cli import <slug>`. If it prints `ERROR`, fix the JSON and rerun. Mention any warnings in your summary.
 

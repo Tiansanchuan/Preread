@@ -1,4 +1,4 @@
-KINDS = {"phrasal_verb", "idiom", "slang", "collocation"}
+KINDS = {"phrasal_verb", "idiom", "slang", "expression"}
 
 
 def _s(v) -> str:
@@ -42,7 +42,7 @@ def validate(prep, selected, n_sentences):
         if len(lemmas) < 2 or not meaning:
             warnings.append(f"phrases[{i}] needs >=2 words and a meaning: {ph.get('text')}")
             continue
-        kind = ph.get("kind") if ph.get("kind") in KINDS else "collocation"
+        kind = ph.get("kind") if ph.get("kind") in KINDS else "expression"
         out["phrases"].append({"text": " ".join(lemmas), "words": lemmas, "kind": kind,
                                "meaning": meaning, "note": _s(ph.get("note")),
                                "sentence": sent(ph.get("sentence"))})

@@ -6,6 +6,7 @@ const phraseBtn = document.getElementById('phrase-btn');
 const modal = document.getElementById('modal');
 let tab = sessionStorage.getItem('tab:' + slug) || 'study';
 let mode = '';
+const PHRASE_KIND_ZH = { phrasal_verb: '短语动词', idiom: '习语', slang: '俚语', expression: '固定说法', collocation: '搭配' };
 
 async function load() {
   const meta = await api(`/api/articles/${slug}`);
@@ -42,17 +43,24 @@ async function renderSelect() {
     counter.textContent = `已标 ${picked.size} 个`;
     main.querySelectorAll('.tok.cand').forEach((s) => s.classList.toggle('picked', picked.has(s.dataset.l)));
   };
-  const submit = async () => {
+  const submit = async (rest_known) => {
     const selected = [...picked].filter((l) => words.has(l));
     const proper_selected = [...picked].filter((l) => proper.has(l));
     const rest = words.size + proper.size - picked.size;
-    if (!confirm(`标了 ${picked.size} 个生词。其余 ${rest} 个词会记为"会了"（人名、缩写等记为"忽略"）。确定提交？`)) return;
-    await api(`/api/articles/${slug}/selection`, { method: 'POST', body: { selected, proper_selected } });
+    const msg = rest_known
+      ? `标了 ${picked.size} 个生词，其余 ${rest} 个词记为"会了"（人名、缩写等记为"忽略"），以后不再出现。确定？`
+      : `只加入这 ${picked.size} 个生词，其余 ${rest} 个词不记录，下次遇到还会让你选。确定？`;
+    if (!confirm(msg)) return;
+    await api(`/api/articles/${slug}/selection`, { method: 'POST', body: { selected, proper_selected, rest_known } });
     load();
   };
+  const buttons = () => [
+    el('button', { class: 'primary', onclick: () => submit(true), title: '没点的词都记为"会了"' }, '提交：其他词我都会'),
+    el('button', { onclick: () => submit(false), title: '没点的词不记录，下次还会出现' }, '只加入生词'),
+  ];
   main.append(el('div', { class: 'select-bar' },
     el('span', {}, '点击你不认识的词（同一个词的所有形式会一起标出，再点取消）'),
-    counter, el('button', { class: 'primary', onclick: submit }, '提交选词')));
+    counter, ...buttons()));
   for (const p of d.paragraphs) {
     if (['figure', 'table', 'formula'].includes(p.kind)) { main.append(figureNode(p)); continue; }
     const refs = d.refs_start !== null && p.id >= d.refs_start;
@@ -70,7 +78,7 @@ async function renderSelect() {
     if (pos < p.text.length) node.append(p.text.slice(pos));
     main.append(node);
   }
-  main.append(el('p', {}, el('button', { class: 'primary', onclick: submit }, '提交选词')));
+  main.append(el('p', { class: 'actions' }, ...buttons()));
   update();
 }
 
@@ -102,20 +110,38 @@ async function renderStudy() {
   main.append(el('p', {}, el('button', { class: 'primary', onclick: () => document.querySelector('[data-tab=read]').click() }, '去读原文 →')));
 }
 
+function exampleNode(text, marks) {
+  const node = el('div', { class: 'ex' });
+  let pos = 0;
+  for (const [s, e] of [...(marks || [])].sort((a, b) => a[0] - b[0])) {
+    if (s < pos) continue;
+    node.append(text.slice(pos, s), el('mark', {}, text.slice(s, e)));
+    pos = e;
+  }
+  node.append(text.slice(pos));
+  return node;
+}
+
+function undoBtn(fn) {
+  return el('button', { class: 'link', onclick: async () => { await fn(); renderStudy(); } }, '撤销');
+}
+
 function wordCard(w, showNote) {
   return el('div', { class: 'card' },
     el('div', { class: 'head' },
       el('b', { class: 'word' }, w.text),
       w.phonetic ? el('span', { class: 'phon' }, `/${w.phonetic}/`) : null,
       el('button', { onclick: () => speak(w.text) }, '🔊'),
-      el('span', { class: `badge st-${w.state}` }, STATE_ZH[w.state])),
+      w.state === 'learning' ? el('span', { class: 'badge st-learning' }, '✓ 已学，进入复习') : null),
     el('div', { class: 'meaning' }, w.meaning || '（暂无讲解）'),
-    w.example ? el('div', { class: 'ex' }, w.example) : null,
+    w.example ? exampleNode(w.example, w.marks) : null,
     showNote && w.note ? el('div', { class: 'note' }, w.note) : null,
     w.dict ? el('div', { class: 'dict' }, '词典：' + w.dict) : null,
     w.state === 'new' ? el('div', { class: 'actions' }, el('button', { class: 'primary', onclick: async () => {
       await api(`/api/entries/${w.id}/study`, { method: 'POST' }); renderStudy();
-    } }, '学过了')) : null);
+    } }, '学过了'))
+      : w.state === 'learning' ? el('div', { class: 'actions' },
+        undoBtn(() => api(`/api/entries/${w.id}/unstudy`, { method: 'POST' }))) : null);
 }
 
 function candCard(kind, c, title, showNote) {
@@ -126,12 +152,14 @@ function candCard(kind, c, title, showNote) {
   return el('div', { class: 'card' },
     el('div', { class: 'head' },
       el('b', { class: 'word' }, title),
-      kind === 'phrase' ? el('span', { class: 'badge' }, c.kind) : null,
+      kind === 'phrase' ? el('span', { class: 'badge' }, PHRASE_KIND_ZH[c.kind] || c.kind) : null,
       el('button', { onclick: () => speak(title) }, '🔊')),
     el('div', { class: 'meaning' }, c.meaning),
-    c.example ? el('div', { class: 'ex' }, c.example) : null,
+    c.example ? exampleNode(c.example, c.marks) : null,
     showNote && c.note ? el('div', { class: 'note' }, c.note) : null,
-    c.status ? el('span', { class: 'badge' }, c.status === 'added' ? '已加入' : '已跳过')
+    c.status ? el('div', { class: 'actions' },
+      el('span', { class: c.status === 'added' ? 'badge st-learning' : 'badge' }, c.status === 'added' ? '✓ 已加入复习' : '已跳过'),
+      undoBtn(() => api(`/api/articles/${slug}/candidates/${kind}/${c.index}/undo`, { method: 'POST' })))
       : el('div', { class: 'actions' },
         el('button', { class: 'primary', onclick: () => decide(true) }, '加入'),
         el('button', { onclick: () => decide(false) }, '跳过')));

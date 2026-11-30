@@ -61,7 +61,8 @@ def candidates_view(store, conn, slug, dictionary) -> dict:
     return {"words": group("words"), "proper": group("proper")}
 
 
-def submit_selection(store, conn, slug, selected, proper_selected) -> None:
+def submit_selection(store, conn, slug, selected, proper_selected, rest_known=True) -> None:
+    """rest_known=False records only the picked words; unpicked candidates stay unrecorded."""
     if store.meta(slug).get("stage") != "select":
         raise ValueError("article is not in the selection stage")
     cands = store.read_json(slug, "candidates.json")
@@ -75,6 +76,8 @@ def submit_selection(store, conn, slug, selected, proper_selected) -> None:
             state = "new" if c["lemma"] in picked else default
             if state == "new":
                 chosen.append(c["lemma"])
+            elif not rest_known:
+                continue
             items.append({"lemma": c["lemma"], "forms": c["forms"], "state": state,
                           "sentence": sentences[c["sentence"]]["text"]})
     vocab.insert_words(conn, items, source)
@@ -138,9 +141,28 @@ def _sentence_text(sentences, sid):
     return sentences[sid]["text"] if sid is not None and 0 <= sid < len(sentences) else ""
 
 
+def _marks(paras, tokens, sentences, sid, lemmas):
+    """[[s, e], ...] UTF-16 offsets inside sentence `sid` of the tokens whose lemma is in `lemmas`."""
+    if sid is None or not 0 <= sid < len(sentences):
+        return []
+    sent = sentences[sid]
+    start = paras[sent["para"]]["text"].find(sent["text"])
+    if start < 0:
+        return []
+    m = _utf16_map(sent["text"])
+    out = []
+    for t in tokens.get(str(sent["para"]), []):
+        if t["n"] == sid and t["l"] in lemmas:
+            s, e = t["s"] - start, t["e"] - start
+            out.append([m[s], m[e]] if m else [s, e])
+    return out
+
+
 def study_view(store, conn, slug, dictionary) -> dict:
     clean = store.read_json(slug, "prep_clean.json")
     sentences = store.read_json(slug, "sentences.json")
+    paras = {p["id"]: p for p in store.read_json(slug, "doc.json")["paragraphs"]}
+    tokens = store.read_json(slug, "tokens.json")
     state = store.read_json(slug, "study_state.json", {"phrase": {}, "sense": {}})
     selection = store.read_json(slug, "selection.json")["words"]
     counts = {c["lemma"]: c["count"] for g in store.read_json(slug, "candidates.json").values() for c in g}
@@ -153,20 +175,23 @@ def study_view(store, conn, slug, dictionary) -> dict:
             continue
         w = clean["words"].get(lemma, {})
         example = _sentence_text(sentences, w.get("sentence"))
+        marks = _marks(paras, tokens, sentences, w.get("sentence"), {lemma})
         if not example:
             occ = vocab.latest_sentence(conn, e["id"])
             example = occ["sentence"] if occ else ""
         d = info.get(lemma) or {}
         words.append({"id": e["id"], "text": lemma, "state": e["state"],
                       "meaning": e["meaning"] or w.get("meaning", ""),
-                      "note": e["note"] or w.get("note", ""), "example": example,
+                      "note": e["note"] or w.get("note", ""), "example": example, "marks": marks,
                       "phonetic": d.get("phonetic", ""), "dict": _short(d.get("translation", ""))})
 
     def items(kind):
         out = []
         for i, c in enumerate(clean[kind + "s"]):
             st = state[kind].get(str(i))
+            lemmas = set(c["words"]) if kind == "phrase" else {c["word"]}
             out.append({**c, "index": i, "example": _sentence_text(sentences, c["sentence"]),
+                        "marks": _marks(paras, tokens, sentences, c["sentence"], lemmas),
                         "status": st["status"] if st else None})
         return out
 
@@ -196,19 +221,43 @@ def _decide_locked(store, conn, slug, kind, index, add, item):
     eid = None
     if add:
         if kind == "phrase":
+            created = vocab.find(conn, "phrase", " ".join(item["words"])) is None
             eid = vocab.add_phrase(conn, item["words"], "new", item["meaning"], item["note"])
         else:
+            created = True
             eid = vocab.add_sense(conn, item["word"], "new", item["meaning"], item["note"])
             _remember_local_sense(store, slug, eid, item["word"], item["sentence"])
         sentence = _sentence_text(store.read_json(slug, "sentences.json"), item["sentence"])
         if sentence:
             vocab.add_occurrence(conn, eid, store.meta(slug)["title"], sentence)
         review.start_learning(conn, eid)
-        state[kind][str(index)] = {"status": "added", "id": eid}
+        state[kind][str(index)] = {"status": "added", "id": eid, "created": created}
     else:
         state[kind][str(index)] = {"status": "skipped"}
     store.write_json(slug, "study_state.json", state)
     return eid
+
+
+def undo_candidate(store, conn, slug, kind, index) -> None:
+    """Revert an 加入/跳过 decision on a study-page candidate."""
+    if kind not in ("phrase", "sense"):
+        raise ValueError(kind)
+    with store.lock:
+        state = store.read_json(slug, "study_state.json", {"phrase": {}, "sense": {}})
+        st = state[kind].pop(str(index), None)
+        if st and st.get("status") == "added" and st.get("id"):
+            eid = st["id"]
+            if st.get("created", True):
+                vocab.delete_entry(conn, eid)
+            else:
+                try:
+                    review.undo_study(conn, eid)
+                except ValueError:
+                    pass
+            if kind == "sense":
+                local = [x for x in store.read_json(slug, "local_senses.json", []) if x["id"] != eid]
+                store.write_json(slug, "local_senses.json", local)
+        store.write_json(slug, "study_state.json", state)
 
 
 # ---------- meanings / status ----------

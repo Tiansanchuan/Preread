@@ -38,6 +38,20 @@ def start_learning(conn, entry_id, rating=GOOD, now=None) -> dict:
     return _apply(conn, e, Card(due=now), rating, "study", now)
 
 
+def undo_study(conn, entry_id) -> None:
+    """Revert start_learning: back to 'new', allowed only while no real review happened yet."""
+    e = vocab.get_entry(conn, entry_id)
+    if not e or e["state"] != "learning":
+        raise ValueError("entry is not being learned")
+    kinds = {r[0] for r in conn.execute("SELECT kind FROM review_log WHERE entry_id=?", (entry_id,))}
+    if kinds - {"study"}:
+        raise ValueError("already reviewed; cannot undo")
+    with conn:
+        conn.execute("DELETE FROM review_log WHERE entry_id=?", (entry_id,))
+        conn.execute("UPDATE entries SET state='new', fsrs_card=NULL, due=NULL, updated_at=? WHERE id=?",
+                     (now_iso(), entry_id))
+
+
 def rate(conn, entry_id, rating, kind="review", now=None) -> dict:
     now = _now(now)
     e = vocab.get_entry(conn, entry_id)

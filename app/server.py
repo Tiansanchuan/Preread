@@ -19,6 +19,7 @@ STATIC = Path(__file__).parent / "static"
 class SelectionIn(BaseModel):
     selected: list[str] = []
     proper_selected: list[str] = []
+    rest_known: bool = True
 
 
 class DecideIn(BaseModel):
@@ -135,7 +136,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         need(slug)
         try:
             with db() as conn:
-                workflow.submit_selection(store, conn, slug, body.selected, body.proper_selected)
+                workflow.submit_selection(store, conn, slug, body.selected, body.proper_selected, body.rest_known)
         except ValueError as e:
             raise HTTPException(400, str(e))
         return store.meta(slug)
@@ -154,6 +155,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 return {"id": workflow.decide_candidate(store, conn, slug, kind, index, body.add)}
         except (ValueError, IndexError) as e:
             raise HTTPException(400, str(e))
+
+    @app.post("/api/articles/{slug}/candidates/{kind}/{index}/undo")
+    def undo_decide(slug: str, kind: str, index: int):
+        need(slug)
+        try:
+            with db() as conn:
+                workflow.undo_candidate(store, conn, slug, kind, index)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        return {"ok": True}
 
     @app.get("/api/articles/{slug}/read")
     def read(slug: str):
@@ -202,6 +213,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         with db() as conn:
             entry_or_404(conn, entry_id)
             return review.start_learning(conn, entry_id)
+
+    @app.post("/api/entries/{entry_id}/unstudy")
+    def unstudy_entry(entry_id: int):
+        with db() as conn:
+            entry_or_404(conn, entry_id)
+            try:
+                review.undo_study(conn, entry_id)
+            except ValueError as e:
+                raise HTTPException(400, "已经复习过，不能撤销" if "reviewed" in str(e) else str(e))
+        return {"ok": True}
 
     @app.post("/api/entries/{entry_id}/state")
     def set_state(entry_id: int, body: StateIn):

@@ -38,3 +38,5 @@ table { width:100%; border-collapse: collapse; } td, th { border-bottom:1px soli
 .tok.cand { cursor:pointer; border-radius:3px; }
 .tok.cand:hover { background:#f3f4f6; }
 .tok.cand.picked { background:#fecaca; color:#991b1b; }
+.ex mark { background:#fde68a; color:inherit; border-radius:3px; padding:0 2px; font-weight:600; }
+button.link { border:none; background:none; color:var(--accent); padding:0 4px; text-decoration:underline; }
