@@ -19,6 +19,8 @@ class ArticleStore:
     def __init__(self, root):
         self.root = Path(root)
         self.root.mkdir(parents=True, exist_ok=True)
+        for t in self.root.glob(".trash-*"):
+            shutil.rmtree(t, ignore_errors=True)
 
     def path(self, slug) -> Path:
         if not _SLUG.match(slug or ""):
@@ -54,17 +56,21 @@ class ArticleStore:
 
     def write_json(self, slug, name, obj) -> None:
         f = self.path(slug) / name
-        tmp = f.with_name(f.name + ".tmp")
+        tmp = f.with_name(f"{f.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
         with self.lock:
-            tmp.write_text(json.dumps(obj, ensure_ascii=False, indent=1), encoding="utf-8")
-            for attempt in range(5):
-                try:
-                    os.replace(tmp, f)
-                    return
-                except PermissionError:
-                    if attempt == 4:
-                        raise
-                    time.sleep(0.05)
+            try:
+                tmp.write_text(json.dumps(obj, ensure_ascii=False, indent=1), encoding="utf-8")
+                for attempt in range(5):
+                    try:
+                        os.replace(tmp, f)
+                        return
+                    except PermissionError:
+                        if attempt == 4:
+                            raise
+                        time.sleep(0.05)
+            except BaseException:
+                tmp.unlink(missing_ok=True)
+                raise
 
     def meta(self, slug) -> dict:
         m = self.read_json(slug, "meta.json")
@@ -82,6 +88,8 @@ class ArticleStore:
     def list(self) -> list[dict]:
         metas = []
         for f in self.root.glob("*/meta.json"):
+            if f.parent.name.startswith("."):
+                continue
             try:
                 metas.append(json.loads(f.read_text(encoding="utf-8")))
             except (json.JSONDecodeError, OSError):
@@ -89,4 +97,10 @@ class ArticleStore:
         return sorted(metas, key=lambda m: (m["created_at"], m["slug"]), reverse=True)
 
     def delete(self, slug) -> None:
-        shutil.rmtree(self.path(slug))
+        src = self.path(slug)
+        trash = self.root / f".trash-{slug}-{uuid.uuid4().hex[:8]}"
+        os.rename(src, trash)  # raises OSError if the folder is in use
+        try:
+            shutil.rmtree(trash)
+        except OSError:
+            pass  # hidden leftover; purged on next startup

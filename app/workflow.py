@@ -337,15 +337,16 @@ def mark_word(store, conn, slug, lemma, sentence_id, action) -> int:
     sentence = _sentence_text(sentences, sentence_id)
     source = store.meta(slug)["title"]
     if action == "sense":
-        for ls in store.read_json(slug, "local_senses.json", []):
-            if ls["lemma"] == lemma and ls["sentence"] == sentence_id and vocab.get_entry(conn, ls["id"]):
-                return ls["id"]
-        eid = vocab.add_sense(conn, lemma, "new")
-        if sentence:
-            vocab.add_occurrence(conn, eid, source, sentence)
-        review.start_learning(conn, eid, rating=review.AGAIN)
-        _remember_local_sense(store, slug, eid, lemma, sentence_id)
-        return eid
+        with store.lock:
+            for ls in store.read_json(slug, "local_senses.json", []):
+                if ls["lemma"] == lemma and ls["sentence"] == sentence_id and vocab.get_entry(conn, ls["id"]):
+                    return ls["id"]
+            eid = vocab.add_sense(conn, lemma, "new")
+            if sentence:
+                vocab.add_occurrence(conn, eid, source, sentence)
+            review.start_learning(conn, eid, rating=review.AGAIN)
+            _remember_local_sense(store, slug, eid, lemma, sentence_id)
+            return eid
     eid = vocab.create_entry(conn, "word", lemma, "known")
     if action == "unknown":
         e = vocab.get_entry(conn, eid)

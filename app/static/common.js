@@ -2,7 +2,7 @@ const STATE_ZH = { new: '新词', learning: '正在学', known: '会了', ignore
 const TYPE_ZH = { word: '单词', phrase: '短语', sense: '义项' };
 
 async function api(path, opts = {}) {
-  const init = { ...opts };
+  const { quiet, ...init } = opts;
   if (opts.body && !(opts.body instanceof FormData)) {
     init.body = JSON.stringify(opts.body);
     init.headers = { 'Content-Type': 'application/json' };
@@ -11,7 +11,7 @@ async function api(path, opts = {}) {
   if (!r.ok) {
     let msg = await r.text();
     try { msg = JSON.parse(msg).detail || msg; } catch (_) {}
-    alert('出错了：' + msg);
+    if (!quiet) alert('出错了：' + msg);
     throw new Error(msg);
   }
   return r.json();

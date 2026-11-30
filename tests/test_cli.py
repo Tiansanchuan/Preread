@@ -55,3 +55,10 @@ def test_backup_and_missing_files(tmp_path, monkeypatch, capsys):
     assert cli.main(["import", slug]) == 1          # prep.json missing
     assert cli.main(["ocr-done", slug]) == 1        # ocr.md missing
     assert "ERROR" in capsys.readouterr().out
+
+
+def test_backup_without_database(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("VOCAB_HOME", str(tmp_path))
+    assert cli.main(["backup", str(tmp_path / "x.db")]) == 1
+    assert "ERROR: no database at" in capsys.readouterr().out
+    assert not (tmp_path / "x.db").exists()

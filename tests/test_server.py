@@ -61,7 +61,7 @@ def test_delete_conflict_and_selection_guard(tmp_path, monkeypatch):
     slug = c.post("/api/articles", files={"file": ("a.txt", b"We mitigate the novel risk.", "text/plain")}).json()["slug"]
     assert c.post(f"/api/articles/{slug}/selection", json={"selected": [], "proper_selected": []}).status_code == 200
     assert c.post(f"/api/articles/{slug}/selection", json={"selected": [], "proper_selected": []}).status_code == 400
-    import shutil
-    monkeypatch.setattr(shutil, "rmtree", lambda *a, **k: (_ for _ in ()).throw(PermissionError("busy")))
+    import os
+    monkeypatch.setattr(os, "rename", lambda *a, **k: (_ for _ in ()).throw(PermissionError("busy")))
     r = c.delete(f"/api/articles/{slug}")
     assert r.status_code == 409 and "删除失败" in r.json()["detail"]

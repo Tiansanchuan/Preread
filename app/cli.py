@@ -38,6 +38,9 @@ def main(argv=None) -> int:
         return 0
 
     if args.cmd == "backup":
+        if not Path(settings.db_path).exists():
+            print(f"ERROR: no database at {settings.db_path}")
+            return 1
         dest = Path(args.dest)
         dest.parent.mkdir(parents=True, exist_ok=True)
         with closing(sqlite3.connect(settings.db_path)) as src, closing(sqlite3.connect(dest)) as dst:

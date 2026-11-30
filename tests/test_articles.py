@@ -1,3 +1,6 @@
+import os
+import shutil
+
 import pytest
 
 
@@ -46,12 +49,41 @@ def test_list_skips_corrupt_meta(store):
     assert [m["slug"] for m in store.list()] == [slug]
 
 
-def test_delete_raises_on_failure(store, monkeypatch):
-    import shutil
+def test_delete_raises_if_rename_fails(store, monkeypatch):
     slug = store.create("a.txt", b"x")
 
     def boom(*a, **k):
         raise PermissionError("busy")
-    monkeypatch.setattr(shutil, "rmtree", boom)
+    monkeypatch.setattr(os, "rename", boom)
     with pytest.raises(OSError):
         store.delete(slug)
+    assert store.exists(slug)
+
+
+def test_delete_leaves_no_trash_and_survives_rmtree_failure(store, monkeypatch):
+    slug = store.create("a.txt", b"x")
+    store.delete(slug)
+    assert not store.exists(slug)
+    assert list(store.root.glob(".trash-*")) == []
+
+    slug = store.create("b.txt", b"x")
+    monkeypatch.setattr(shutil, "rmtree", lambda *a, **k: (_ for _ in ()).throw(PermissionError("busy")))
+    store.delete(slug)  # no raise
+    assert not store.exists(slug)
+    assert store.list() == []
+    monkeypatch.undo()
+    from app.articles import ArticleStore
+    ArticleStore(store.root)
+    assert list(store.root.glob(".trash-*")) == []
+
+
+def test_write_json_cleans_tmp_on_failure(store, monkeypatch):
+    slug = store.create("a.txt", b"x")
+
+    def boom(*a, **k):
+        raise PermissionError("locked")
+    monkeypatch.setattr(os, "replace", boom)
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    with pytest.raises(PermissionError):
+        store.write_json(slug, "x.json", {"a": 1})
+    assert list(store.path(slug).glob("*.tmp")) == []
