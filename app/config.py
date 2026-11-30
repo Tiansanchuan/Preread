@@ -1,0 +1,36 @@
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
+DAILY_REVIEW_LIMIT = 50
+GRADUATE_DAYS = 30
+PAPER_IGNORE = frozenset(
+    "fig figure table et al eq eqs cf vs etc ie eg viz ibid appendix".split()
+)
+
+
+def _default_root() -> Path:
+    return Path(os.environ.get("VOCAB_HOME") or PROJECT_ROOT)
+
+
+@dataclass(frozen=True)
+class Settings:
+    root: Path = field(default_factory=_default_root)
+
+    @property
+    def data_dir(self) -> Path:
+        return Path(self.root) / "data"
+
+    @property
+    def db_path(self) -> Path:
+        return self.data_dir / "vocab.db"
+
+    @property
+    def ecdict_path(self) -> Path:
+        return self.data_dir / "ecdict.db"
+
+    @property
+    def reading_dir(self) -> Path:
+        return Path(self.root) / "reading"
