@@ -1,0 +1,247 @@
+from contextlib import closing
+from pathlib import Path
+
+from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from . import review, vocab, workflow
+from .articles import ArticleStore
+from .config import Settings
+from .db import connect
+from .dictionary import Dictionary
+from .extract import SUPPORTED
+
+STATIC = Path(__file__).parent / "static"
+
+
+class SelectionIn(BaseModel):
+    selected: list[str] = []
+    proper_selected: list[str] = []
+
+
+class DecideIn(BaseModel):
+    add: bool
+
+
+class MarkIn(BaseModel):
+    lemma: str
+    sentence: int | None = None
+    action: str
+
+
+class PhraseIn(BaseModel):
+    para: int
+    start: int
+    end: int
+
+
+class ClickIn(BaseModel):
+    entry_id: int
+
+
+class StateIn(BaseModel):
+    state: str
+
+
+class MeaningIn(BaseModel):
+    meaning: str
+    note: str = ""
+
+
+class RateIn(BaseModel):
+    rating: int
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    settings = settings or Settings()
+    store = ArticleStore(settings.reading_dir)
+    dictionary = Dictionary(settings.ecdict_path)
+    app = FastAPI(title="vocab")
+    app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+    def db():
+        return closing(connect(settings.db_path))
+
+    def need(slug):
+        if not store.exists(slug):
+            raise HTTPException(404, "article not found")
+
+    def entry_or_404(conn, entry_id):
+        e = vocab.get_entry(conn, entry_id)
+        if not e:
+            raise HTTPException(404, "entry not found")
+        return e
+
+    for page in ("index", "article", "review", "vocab"):
+        route = "/" if page == "index" else f"/{page}"
+        app.add_api_route(route, (lambda p=page: FileResponse(STATIC / f"{p}.html")),
+                          methods=["GET"], include_in_schema=False)
+
+    # ----- articles -----
+    @app.get("/api/articles")
+    def list_articles():
+        return store.list()
+
+    @app.post("/api/articles")
+    def upload(file: UploadFile = File(...)):
+        ext = Path(file.filename or "").suffix.lower()
+        if ext not in SUPPORTED:
+            raise HTTPException(400, f"不支持的文件类型：{ext}")
+        slug = store.create(file.filename, file.file.read())
+        try:
+            with db() as conn:
+                workflow.ingest(store, conn, slug)
+        except Exception as e:  # parsing failures are reported to the user
+            store.delete(slug)
+            raise HTTPException(400, f"解析失败：{e}")
+        return store.meta(slug)
+
+    @app.get("/api/articles/{slug}")
+    def get_article(slug: str):
+        need(slug)
+        return store.meta(slug)
+
+    @app.delete("/api/articles/{slug}")
+    def delete_article(slug: str):
+        need(slug)
+        store.delete(slug)
+        return {"ok": True}
+
+    @app.get("/api/articles/{slug}/file/{path:path}")
+    def article_file(slug: str, path: str):
+        need(slug)
+        base = store.path(slug).resolve()
+        f = (base / path).resolve()
+        if base not in f.parents or not f.is_file():
+            raise HTTPException(404)
+        return FileResponse(f)
+
+    @app.get("/api/articles/{slug}/candidates")
+    def candidates(slug: str):
+        need(slug)
+        with db() as conn:
+            return workflow.candidates_view(store, conn, slug, dictionary)
+
+    @app.post("/api/articles/{slug}/selection")
+    def selection(slug: str, body: SelectionIn):
+        need(slug)
+        with db() as conn:
+            workflow.submit_selection(store, conn, slug, body.selected, body.proper_selected)
+        return store.meta(slug)
+
+    @app.get("/api/articles/{slug}/study")
+    def study(slug: str):
+        need(slug)
+        with db() as conn:
+            return workflow.study_view(store, conn, slug, dictionary)
+
+    @app.post("/api/articles/{slug}/candidates/{kind}/{index}")
+    def decide(slug: str, kind: str, index: int, body: DecideIn):
+        need(slug)
+        try:
+            with db() as conn:
+                return {"id": workflow.decide_candidate(store, conn, slug, kind, index, body.add)}
+        except (ValueError, IndexError) as e:
+            raise HTTPException(400, str(e))
+
+    @app.get("/api/articles/{slug}/read")
+    def read(slug: str):
+        need(slug)
+        with db() as conn:
+            return workflow.read_view(store, conn, slug)
+
+    @app.post("/api/articles/{slug}/mark")
+    def mark(slug: str, body: MarkIn):
+        need(slug)
+        try:
+            with db() as conn:
+                return {"id": workflow.mark_word(store, conn, slug, body.lemma, body.sentence, body.action)}
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+
+    @app.post("/api/articles/{slug}/phrases")
+    def phrase(slug: str, body: PhraseIn):
+        need(slug)
+        try:
+            with db() as conn:
+                return {"id": workflow.add_user_phrase(store, conn, slug, body.para, body.start, body.end)}
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+
+    @app.post("/api/articles/{slug}/clicked")
+    def clicked(slug: str, body: ClickIn):
+        need(slug)
+        workflow.record_click(store, slug, body.entry_id)
+        return {"ok": True}
+
+    @app.post("/api/articles/{slug}/done")
+    def done(slug: str):
+        need(slug)
+        with db() as conn:
+            return {"reviewed": workflow.finish_reading(store, conn, slug)}
+
+    # ----- dictionary / entries -----
+    @app.get("/api/dict/{word}")
+    def dict_word(word: str):
+        with db() as conn:
+            return workflow.word_info(conn, dictionary, word)
+
+    @app.post("/api/entries/{entry_id}/study")
+    def study_entry(entry_id: int):
+        with db() as conn:
+            entry_or_404(conn, entry_id)
+            return review.start_learning(conn, entry_id)
+
+    @app.post("/api/entries/{entry_id}/state")
+    def set_state(entry_id: int, body: StateIn):
+        with db() as conn:
+            entry_or_404(conn, entry_id)
+            if body.state == "learning":
+                return review.start_learning(conn, entry_id)
+            try:
+                vocab.set_state(conn, entry_id, body.state)
+            except ValueError as e:
+                raise HTTPException(400, str(e))
+            return {"id": entry_id, "state": body.state}
+
+    @app.post("/api/entries/{entry_id}/meaning")
+    def set_meaning(entry_id: int, body: MeaningIn):
+        with db() as conn:
+            entry_or_404(conn, entry_id)
+            vocab.update_meaning(conn, entry_id, body.meaning.strip(), body.note.strip())
+        return {"ok": True}
+
+    @app.delete("/api/entries/{entry_id}")
+    def delete_entry(entry_id: int):
+        with db() as conn:
+            entry_or_404(conn, entry_id)
+            vocab.delete_entry(conn, entry_id)
+        return {"ok": True}
+
+    # ----- review / vocab -----
+    @app.get("/api/review/due")
+    def due():
+        with db() as conn:
+            return workflow.review_cards(conn, dictionary)
+
+    @app.post("/api/review/{entry_id}")
+    def rate(entry_id: int, body: RateIn):
+        if body.rating not in (review.AGAIN, review.HARD, review.GOOD):
+            raise HTTPException(400, "rating must be 1, 2 or 3")
+        with db() as conn:
+            entry_or_404(conn, entry_id)
+            try:
+                return review.rate(conn, entry_id, body.rating)
+            except ValueError as e:
+                raise HTTPException(400, str(e))
+
+    @app.get("/api/vocab")
+    def vocab_list(q: str = "", type: str = "", state: str = "", offset: int = 0):
+        with db() as conn:
+            return {"items": vocab.search(conn, q=q, type_=type or None, state=state or None,
+                                          limit=50, offset=offset),
+                    "stats": vocab.stats(conn)}
+
+    return app
