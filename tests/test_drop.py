@@ -64,3 +64,17 @@ def test_reimport_after_drop_is_quiet(store, conn, tmp_path):
     workflow.drop_word(store, conn, slug, "novel")
     assert workflow.import_prep(store, conn, slug) == []
     assert vocab.find(conn, "word", "novel") is None
+
+
+def test_study_view_lists_learning_words_seen_again(store, conn, tmp_path):
+    rid = vocab.create_entry(conn, "word", "researcher", "new", meaning="研究员")
+    review.start_learning(conn, rid)
+    vocab.create_entry(conn, "word", "approach", "known")
+    vocab.add_phrase(conn, ["take", "into", "account"], "learning", meaning="考虑")
+    slug = prepped(store, conn, tmp_path, {"words": {"mitigate": {"meaning": "缓解"}}})
+    workflow.import_prep(store, conn, slug)
+    view = workflow.study_view(store, conn, slug, Dictionary(tmp_path / NO_DICT))
+    seen = {x["text"]: x for x in view["learning"]}
+    assert set(seen) == {"researcher", "take into account"}
+    assert seen["researcher"]["meaning"] == "研究员" and seen["researcher"]["example"].startswith("Researchers")
+    assert seen["researcher"]["marks"] and seen["take into account"]["type"] == "phrase"

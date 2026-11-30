@@ -135,6 +135,19 @@ async function renderStudy() {
     ...d.dropped.map((l) => el('span', { class: 'chip' }, l, ' ', el('button', { class: 'link', onclick: async () => {
       await api(`/api/articles/${slug}/drop/${encodeURIComponent(l)}/undo`, { method: 'POST' }); renderStudy();
     } }, '撤销')))));
+  if (d.learning.length) {
+    main.append(el('h2', {}, `正在学的词（本文里又出现了，${d.learning.length}）`),
+      el('p', { class: 'hint' }, '之前文章里学过、还在复习中的词。读完点"读完了"会记一次阅读复习。'));
+    main.append(...d.learning.map((x) => el('div', { class: 'card compact' },
+      el('div', { class: 'head' },
+        el('b', { class: 'word' }, x.text),
+        x.type === 'phrase' ? el('span', { class: 'badge' }, '短语') : null,
+        el('span', { class: `badge st-${x.state}` }, STATE_ZH[x.state]),
+        el('button', { onclick: () => speak(x.text) }, '🔊')),
+      el('div', { class: 'meaning' }, x.meaning || '（暂无讲解）'),
+      x.example ? exampleNode(x.example, x.marks) : null,
+      showNote && x.note ? el('div', { class: 'note' }, x.note) : null)));
+  }
   if (d.phrases.length) main.append(el('h2', {}, '短语候选'), ...d.phrases.map((p) => candCard('phrase', p, p.text, showNote)));
   if (d.senses.length) main.append(el('h2', {}, '熟词僻义候选'), ...d.senses.map((s) => candCard('sense', s, s.word, showNote)));
   main.append(el('p', {}, el('button', { class: 'primary', onclick: () => document.querySelector('[data-tab=read]').click() }, '去读原文 →')));

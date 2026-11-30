@@ -51,3 +51,4 @@ details.hidden-words { margin-top: 24px; } details.hidden-words summary { cursor
 .calib-actions { display:flex; gap:12px; justify-content:center; margin: 16px 0; }
 .calib-actions button { font-size: 18px; padding: 8px 28px; }
 .para.code { font-family: Consolas, "Courier New", monospace; white-space: pre-wrap; background:#f6f8fa; border:1px solid var(--line); border-radius:6px; padding:8px 12px; font-size:14px; }
+.card.compact { padding:10px 14px; margin:8px 0; } .card.compact .word { font-size:18px; } .card.compact .meaning { font-size:16px; margin:4px 0; }

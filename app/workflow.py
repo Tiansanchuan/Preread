@@ -279,8 +279,41 @@ def study_view(store, conn, slug, dictionary) -> dict:
                         "status": st["status"] if st else None})
         return out
 
+    own = {str(st.get("id")) for kind in state.values() for st in kind.values() if st.get("id")}
     return {"words": words, "phrases": items("phrase"), "senses": items("sense"),
-            "dropped": sel.get("dropped", [])}
+            "dropped": sel.get("dropped", []),
+            "learning": _learning_seen_again(store, conn, slug, set(selection) | set(sel.get("dropped", [])),
+                                             own, sentences, paras, tokens)}
+
+
+def _learning_seen_again(store, conn, slug, skip_lemmas, skip_ids, sentences, paras, tokens):
+    """Words/phrases from earlier articles, still new or learning, that occur in this article's body."""
+    refs = store.read_json(slug, "doc.json")["refs_start"]
+    body = {pid: toks for pid, toks in tokens.items() if refs is None or int(pid) < refs}
+    first = {}
+    for toks in body.values():
+        for t in toks:
+            first.setdefault(t["l"], t["n"])
+    out = []
+    for lemma, e in vocab.word_rows(conn, set(first) - skip_lemmas).items():
+        if e["state"] in ("new", "learning"):
+            sid = first[lemma]
+            out.append({"id": e["id"], "type": "word", "text": lemma, "state": e["state"],
+                        "meaning": e["meaning"], "note": e["note"],
+                        "example": _sentence_text(sentences, sid),
+                        "marks": _marks(paras, tokens, sentences, sid, {lemma})})
+    seen = set()
+    for sp in _phrase_spans(conn, body):
+        if sp["id"] in seen or str(sp["id"]) in skip_ids:
+            continue
+        seen.add(sp["id"])
+        sid = next(t["n"] for t in body[str(sp["para"])] if t["s"] == sp["s"])
+        e = vocab.get_entry(conn, sp["id"])
+        out.append({"id": sp["id"], "type": "phrase", "text": sp["text"], "state": sp["state"],
+                    "meaning": sp["meaning"], "note": e["note"] if e else "",
+                    "example": _sentence_text(sentences, sid),
+                    "marks": _marks(paras, tokens, sentences, sid, set(sp["text"].split()))})
+    return out
 
 
 def _remember_local_sense(store, slug, entry_id, lemma, sentence):
