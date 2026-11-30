@@ -6,6 +6,8 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 DAILY_REVIEW_LIMIT = 50
 GRADUATE_DAYS = 30
+SKIP_P = 0.9   # p(known) at or above this: candidate hidden, assumed known
+PICK_P = 0.5   # p(known) below this: candidate pre-checked as unknown
 PAPER_IGNORE = frozenset(
     "fig figure table et al eq eqs cf vs etc ie eg viz ibid appendix".split()
 )

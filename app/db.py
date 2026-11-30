@@ -35,6 +35,9 @@ CREATE TABLE IF NOT EXISTS review_log (
   id INTEGER PRIMARY KEY, entry_id INTEGER NOT NULL, rating INTEGER NOT NULL,
   kind TEXT NOT NULL, reviewed_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS judgments (
+  lemma TEXT PRIMARY KEY, known INTEGER NOT NULL, source TEXT NOT NULL, judged_at TEXT NOT NULL
+);
 """
 
 
@@ -59,3 +62,19 @@ def _migrate(conn) -> None:
     if "translation" not in cols:
         with conn:
             conn.execute("ALTER TABLE occurrences ADD COLUMN translation TEXT NOT NULL DEFAULT ''")
+    if conn.execute("PRAGMA user_version").fetchone()[0] < 1:
+        _backfill_judgments(conn)
+
+
+def _backfill_judgments(conn) -> None:
+    """Seed the known-word model from existing words. A known word that was ever reviewed
+    was learned here, so its original judgment was 'unknown'."""
+    ts = now_iso()
+    with conn:
+        conn.execute(
+            "INSERT OR IGNORE INTO judgments(lemma, known, source, judged_at)"
+            " SELECT e.text, CASE WHEN e.state='known' AND NOT EXISTS"
+            "   (SELECT 1 FROM review_log r WHERE r.entry_id=e.id) THEN 1 ELSE 0 END, 'migrate', ?"
+            " FROM entries e WHERE e.type='word' AND e.parent_id=0"
+            " AND e.state IN ('known','new','learning')", (ts,))
+        conn.execute("PRAGMA user_version=1")
