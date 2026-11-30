@@ -235,3 +235,130 @@ def status(store, conn) -> dict:
             item["write_to"] = str(d / "prep.json")
         arts.append(item)
     return {"articles": arts, "missing_meanings": vocab.missing_meanings(conn)}
+
+
+# ---------- reading ----------
+
+def _phrase_spans(conn, tokens):
+    by_first = {}
+    for pid, toks in tokens.items():
+        for i, t in enumerate(toks):
+            by_first.setdefault(t["l"], []).append((pid, i))
+    spans = []
+    for ph in vocab.active_phrases(conn):
+        seq = ph["text"].split()
+        for pid, i in by_first.get(seq[0], []):
+            toks = tokens[pid]
+            window = toks[i:i + len(seq)]
+            if len(window) == len(seq) and [t["l"] for t in window] == seq \
+                    and all(t["n"] == window[0]["n"] for t in window):
+                spans.append({"id": ph["id"], "state": ph["state"], "text": ph["text"],
+                              "meaning": ph["meaning"], "para": int(pid),
+                              "s": window[0]["s"], "e": window[-1]["e"]})
+    return spans
+
+
+def _sense_spans(store, conn, slug, tokens):
+    spans = []
+    for ls in store.read_json(slug, "local_senses.json", []):
+        e = vocab.get_entry(conn, ls["id"])
+        if not e or ls["sentence"] is None:
+            continue
+        for pid, toks in tokens.items():
+            for t in toks:
+                if t["n"] == ls["sentence"] and t["l"] == ls["lemma"]:
+                    spans.append({"id": e["id"], "state": e["state"], "meaning": e["meaning"],
+                                  "para": int(pid), "s": t["s"], "e": t["e"]})
+    return spans
+
+
+def read_view(store, conn, slug) -> dict:
+    doc = store.read_json(slug, "doc.json")
+    tokens = store.read_json(slug, "tokens.json")
+    lemmas = {t["l"] for toks in tokens.values() for t in toks}
+    states = {l: {"id": r["id"], "state": r["state"]} for l, r in vocab.word_rows(conn, lemmas).items()}
+    return {"title": store.meta(slug)["title"], "paragraphs": doc["paragraphs"],
+            "refs_start": doc["refs_start"], "tokens": tokens, "states": states,
+            "phrases": _phrase_spans(conn, tokens),
+            "senses": _sense_spans(store, conn, slug, tokens)}
+
+
+def word_info(conn, dictionary, lemma) -> dict:
+    lemma = lemma.lower()
+    e = vocab.find(conn, "word", lemma)
+    return {"lemma": lemma, "dict": dictionary.lookup(lemma), "entry": e,
+            "senses": vocab.senses_of(conn, e["id"]) if e else [],
+            "phrases": vocab.phrases_of_word(conn, e["id"]) if e else []}
+
+
+def mark_word(store, conn, slug, lemma, sentence_id, action) -> int:
+    lemma = lemma.lower()
+    sentences = store.read_json(slug, "sentences.json")
+    sentence = _sentence_text(sentences, sentence_id)
+    source = store.meta(slug)["title"]
+    if action == "sense":
+        eid = vocab.add_sense(conn, lemma, "new")
+        if sentence:
+            vocab.add_occurrence(conn, eid, source, sentence)
+        review.start_learning(conn, eid, rating=review.AGAIN)
+        _remember_local_sense(store, slug, eid, lemma, sentence_id)
+        return eid
+    eid = vocab.create_entry(conn, "word", lemma, "known")
+    if action == "unknown":
+        e = vocab.get_entry(conn, eid)
+        if e["state"] == "learning":
+            review.rate(conn, eid, review.AGAIN, kind="read")
+        else:
+            review.start_learning(conn, eid, rating=review.AGAIN)
+        if sentence:
+            vocab.add_occurrence(conn, eid, source, sentence)
+    elif action in ("known", "ignored"):
+        vocab.set_state(conn, eid, action)
+    else:
+        raise ValueError(f"unknown action {action!r}")
+    return eid
+
+
+def add_user_phrase(store, conn, slug, para, start, end) -> int:
+    toks = [t for t in store.read_json(slug, "tokens.json").get(str(para), [])
+            if t["s"] >= start and t["e"] <= end]
+    if len(toks) < 2:
+        raise ValueError("a phrase needs at least 2 words")
+    eid = vocab.add_phrase(conn, [t["l"] for t in toks], "new")
+    sentence = _sentence_text(store.read_json(slug, "sentences.json"), toks[0]["n"])
+    if sentence:
+        vocab.add_occurrence(conn, eid, store.meta(slug)["title"], sentence)
+    review.start_learning(conn, eid, rating=review.AGAIN)
+    return eid
+
+
+def record_click(store, slug, entry_id) -> None:
+    clicked = set(store.read_json(slug, "clicked.json", []))
+    clicked.add(int(entry_id))
+    store.write_json(slug, "clicked.json", sorted(clicked))
+
+
+def finish_reading(store, conn, slug, now=None) -> int:
+    if store.meta(slug).get("finished"):
+        return 0
+    v = read_view(store, conn, slug)
+    ids = {s["id"] for s in v["states"].values() if s["state"] == "learning"}
+    ids |= {p["id"] for p in v["phrases"] if p["state"] == "learning"}
+    ids |= {s["id"] for s in v["senses"] if s["state"] == "learning"}
+    clicked = set(store.read_json(slug, "clicked.json", []))
+    n = review.apply_encounters(conn, ids, clicked, now=now)
+    store.update_meta(slug, finished=True)
+    return n
+
+
+def review_cards(conn, dictionary, now=None) -> list[dict]:
+    out = []
+    for e in review.due_entries(conn, now=now):
+        word = vocab.display_text(conn, e)
+        occ = vocab.latest_sentence(conn, e["id"]) or {}
+        d = (dictionary.lookup(word) if e["type"] != "phrase" else None) or {}
+        out.append({"id": e["id"], "type": e["type"], "display": word, "speak": word,
+                    "meaning": e["meaning"], "note": e["note"],
+                    "example": occ.get("sentence", ""), "source": occ.get("source", ""),
+                    "phonetic": d.get("phonetic", ""), "dict": _short(d.get("translation", ""))})
+    return out
