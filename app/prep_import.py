@@ -5,7 +5,10 @@ def _s(v) -> str:
     return str(v or "").strip()
 
 
-def validate(prep, selected, n_sentences):
+def validate(prep, selected, n_sentences, dropped=()):
+    """dropped: words already taken out of this article; accepted silently."""
+    dropped = set(dropped)
+    selected = set(selected) | dropped
     if not isinstance(prep, dict):
         raise ValueError("prep.json must be a JSON object")
     words = prep.get("words")
@@ -18,9 +21,17 @@ def validate(prep, selected, n_sentences):
         return v if isinstance(v, int) and 0 <= v < n_sentences else None
 
     warnings = []
-    out = {"words": {}, "phrases": [], "senses": []}
+    out = {"words": {}, "phrases": [], "senses": [], "drop": []}
+    for lemma in prep.get("drop") or []:
+        key = _s(lemma).lower()
+        if key in selected:
+            out["drop"].append(key)
+        else:
+            warnings.append(f"drop: word not selected, skipped: {lemma}")
     for lemma, w in words.items():
         key = _s(lemma).lower()
+        if key in out["drop"]:
+            continue
         if key not in selected:
             warnings.append(f"word not selected, skipped: {lemma}")
             continue
@@ -30,7 +41,7 @@ def validate(prep, selected, n_sentences):
         out["words"][key] = {"meaning": _s(w["meaning"]), "note": _s(w.get("note")),
                              "sentence": sent(w.get("sentence")),
                              "sentence_zh": _s(w.get("sentence_zh"))}
-    for lemma in sorted(set(selected) - out["words"].keys()):
+    for lemma in sorted(selected - dropped - out["words"].keys() - set(out["drop"])):
         warnings.append(f"selected word has no explanation: {lemma}")
 
     for i, ph in enumerate(prep.get("phrases") or []):

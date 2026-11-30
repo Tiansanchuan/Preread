@@ -14,6 +14,11 @@ def record(conn, items, source) -> None:
             " judged_at=excluded.judged_at", rows)
 
 
+def forget(conn, lemma) -> None:
+    with conn:
+        conn.execute("DELETE FROM judgments WHERE lemma=?", (lemma.lower(),))
+
+
 def all(conn) -> dict:
     return {r[0]: r[1] for r in conn.execute("SELECT lemma, known FROM judgments")}
 

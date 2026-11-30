@@ -1,0 +1,66 @@
+import json
+
+import pytest
+
+from app import judgments, review, vocab, workflow
+from app.dictionary import Dictionary
+from tests.test_workflow import make
+
+NO_DICT = "none.db"
+
+
+def prepped(store, conn, tmp_path, prep):
+    slug = make(store, conn, tmp_path)
+    workflow.submit_selection(store, conn, slug, ["mitigate", "novel", "risk"], [])
+    (store.path(slug) / "prep.json").write_text(json.dumps(prep), encoding="utf-8")
+    return slug
+
+
+def test_prep_drop_removes_word_from_learning_and_known(store, conn, tmp_path):
+    slug = prepped(store, conn, tmp_path, {
+        "words": {"mitigate": {"meaning": "缓解", "sentence": 0}, "novel": {"meaning": "新颖的", "sentence": 1}},
+        "drop": ["risk", "researcher"]})
+    warnings = workflow.import_prep(store, conn, slug)
+    assert vocab.find(conn, "word", "risk") is None
+    assert "risk" not in judgments.all(conn)
+    assert any("researcher" in w for w in warnings)          # not selected → ignored with a warning
+    assert not any("risk" in w for w in warnings)             # dropped words need no explanation
+    view = workflow.study_view(store, conn, slug, Dictionary(tmp_path / NO_DICT))
+    assert {w["text"] for w in view["words"]} == {"mitigate", "novel"}
+    assert view["dropped"] == ["risk"]
+    assert "risk" not in store.read_json(slug, "selection.json")["words"]
+
+
+def test_drop_and_undo_from_study_page(store, conn, tmp_path):
+    slug = prepped(store, conn, tmp_path, {"words": {
+        "mitigate": {"meaning": "缓解", "note": "n", "sentence": 0}, "novel": {"meaning": "新颖的"},
+        "risk": {"meaning": "风险"}}})
+    workflow.import_prep(store, conn, slug)
+    review.start_learning(conn, vocab.find(conn, "word", "mitigate")["id"])
+    workflow.drop_word(store, conn, slug, "mitigate")
+    assert vocab.find(conn, "word", "mitigate") is None and "mitigate" not in judgments.all(conn)
+    workflow.undo_drop(store, conn, slug, "mitigate")
+    e = vocab.find(conn, "word", "mitigate")
+    assert e["state"] == "new" and e["meaning"] == "缓解" and judgments.all(conn)["mitigate"] == 0
+    view = workflow.study_view(store, conn, slug, Dictionary(tmp_path / NO_DICT))
+    assert "mitigate" in {w["text"] for w in view["words"]} and view["dropped"] == []
+
+
+def test_cannot_drop_a_reviewed_word(store, conn, tmp_path):
+    slug = prepped(store, conn, tmp_path, {"words": {"mitigate": {"meaning": "缓解"}}})
+    workflow.import_prep(store, conn, slug)
+    eid = vocab.find(conn, "word", "mitigate")["id"]
+    review.start_learning(conn, eid)
+    review.rate(conn, eid, review.GOOD)
+    with pytest.raises(ValueError):
+        workflow.drop_word(store, conn, slug, "mitigate")
+
+
+def test_reimport_after_drop_is_quiet(store, conn, tmp_path):
+    slug = prepped(store, conn, tmp_path, {
+        "words": {"mitigate": {"meaning": "缓解"}, "novel": {"meaning": "新颖的"}}, "drop": ["risk"]})
+    workflow.import_prep(store, conn, slug)
+    assert workflow.import_prep(store, conn, slug) == []
+    workflow.drop_word(store, conn, slug, "novel")
+    assert workflow.import_prep(store, conn, slug) == []
+    assert vocab.find(conn, "word", "novel") is None

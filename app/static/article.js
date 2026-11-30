@@ -131,6 +131,10 @@ async function renderStudy() {
       renderStudy();
     } }, `全部标为学过（${fresh.length}）`) : null));
   main.append(el('h2', {}, `生词（${d.words.length}）`), ...d.words.map((w) => wordCard(w, showNote)));
+  if (d.dropped.length) main.append(el('p', { class: 'hint' }, '已排除（名称、代码等，不进复习，也不算会了）：',
+    ...d.dropped.map((l) => el('span', { class: 'chip' }, l, ' ', el('button', { class: 'link', onclick: async () => {
+      await api(`/api/articles/${slug}/drop/${encodeURIComponent(l)}/undo`, { method: 'POST' }); renderStudy();
+    } }, '撤销')))));
   if (d.phrases.length) main.append(el('h2', {}, '短语候选'), ...d.phrases.map((p) => candCard('phrase', p, p.text, showNote)));
   if (d.senses.length) main.append(el('h2', {}, '熟词僻义候选'), ...d.senses.map((s) => candCard('sense', s, s.word, showNote)));
   main.append(el('p', {}, el('button', { class: 'primary', onclick: () => document.querySelector('[data-tab=read]').click() }, '去读原文 →')));
@@ -164,11 +168,20 @@ function wordCard(w, showNote) {
     w.example_zh ? el('div', { class: 'ex-zh' }, w.example_zh) : null,
     showNote && w.note ? el('div', { class: 'note' }, w.note) : null,
     w.dict ? el('div', { class: 'dict' }, '词典：' + w.dict) : null,
-    w.state === 'new' ? el('div', { class: 'actions' }, el('button', { class: 'primary', onclick: async () => {
-      await api(`/api/entries/${w.id}/study`, { method: 'POST' }); renderStudy();
-    } }, '学过了'))
+    w.state === 'new' ? el('div', { class: 'actions' },
+      el('button', { class: 'primary', onclick: async () => {
+        await api(`/api/entries/${w.id}/study`, { method: 'POST' }); renderStudy();
+      } }, '学过了'),
+      el('button', { title: '记为"会了"，不进复习', onclick: async () => {
+        await api(`/api/entries/${w.id}/state`, { method: 'POST', body: { state: 'known' } }); renderStudy();
+      } }, '我本来就会'),
+      el('button', { title: '命令、代码、软件名等：不进复习，也不记为会了', onclick: async () => {
+        await api(`/api/articles/${slug}/drop/${encodeURIComponent(w.text)}`, { method: 'POST' }); renderStudy();
+      } }, '不是生词（名称/代码）'))
       : w.state === 'learning' ? el('div', { class: 'actions' },
-        undoBtn(() => api(`/api/entries/${w.id}/unstudy`, { method: 'POST' }))) : null);
+        undoBtn(() => api(`/api/entries/${w.id}/unstudy`, { method: 'POST' })))
+      : w.state === 'known' ? el('div', { class: 'actions' }, el('span', { class: 'badge' }, '已标为会了'),
+        undoBtn(() => api(`/api/entries/${w.id}/state`, { method: 'POST', body: { state: 'new' } }))) : null);
 }
 
 function candCard(kind, c, title, showNote) {

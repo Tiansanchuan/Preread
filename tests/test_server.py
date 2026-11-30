@@ -97,3 +97,23 @@ def test_calibrate_endpoints(tmp_path):
     assert first["word"]["word"] in {"apple", "dwell", "hubris"} and first["summary"]["n"] == 0
     r = c.post("/api/calibrate/answer", json={"word": first["word"]["word"], "known": True}).json()
     assert r["summary"]["n"] == 1 and r["word"]["word"] != first["word"]["word"]
+
+
+def test_study_known_and_drop_endpoints(tmp_path):
+    c = client(tmp_path)
+    slug = c.post("/api/articles", files={"file": ("a.txt", b"We mitigate the novel risk.", "text/plain")}).json()["slug"]
+    c.post(f"/api/articles/{slug}/selection", json={"selected": ["mitigate", "novel"], "proper_selected": []})
+    (tmp_path / "reading" / slug / "prep.json").write_text(json.dumps({
+        "words": {"mitigate": {"meaning": "缓解"}, "novel": {"meaning": "新颖的"}}}), encoding="utf-8")
+    from app import workflow
+    from app.articles import ArticleStore
+    from app.db import connect
+    workflow.import_prep(ArticleStore(tmp_path / "reading"), connect(tmp_path / "data" / "vocab.db"), slug)
+    words = {w["text"]: w for w in c.get(f"/api/articles/{slug}/study").json()["words"]}
+    assert c.post(f"/api/entries/{words['novel']['id']}/state", json={"state": "known"}).status_code == 200
+    assert c.post(f"/api/articles/{slug}/drop/mitigate").status_code == 200
+    study = c.get(f"/api/articles/{slug}/study").json()
+    assert [w["text"] for w in study["words"]] == ["novel"] and study["words"][0]["state"] == "known"
+    assert study["dropped"] == ["mitigate"]
+    assert c.post(f"/api/articles/{slug}/drop/mitigate/undo").status_code == 200
+    assert c.post(f"/api/articles/{slug}/drop/zzz").status_code == 400

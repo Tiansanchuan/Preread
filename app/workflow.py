@@ -148,10 +148,16 @@ def import_prep(store, conn, slug) -> list[str]:
     if stage not in ("needs_prep", "study"):
         raise ValueError(f"article is in stage {stage!r}; prep can only be imported after selection")
     raw = json.loads((store.path(slug) / "prep.json").read_text(encoding="utf-8"))
-    selected = set(store.read_json(slug, "selection.json")["words"])
+    sel = store.read_json(slug, "selection.json")
+    selected, dropped = set(sel["words"]), set(sel.get("dropped", []))
     sentences = store.read_json(slug, "sentences.json")
     source = store.meta(slug)["title"]
-    clean, warnings = prep_import.validate(raw, selected, len(sentences))
+    clean, warnings = prep_import.validate(raw, selected, len(sentences), dropped)
+    for lemma in set(clean["drop"]) - dropped:
+        try:
+            drop_word(store, conn, slug, lemma)
+        except ValueError as e:
+            warnings.append(str(e))
     rows = vocab.word_rows(conn, clean["words"].keys())
     for lemma, w in clean["words"].items():
         row = rows.get(lemma)
@@ -167,6 +173,45 @@ def import_prep(store, conn, slug) -> list[str]:
         store.write_json(slug, "study_state.json", {"phrase": {}, "sense": {}})
     store.set_stage(slug, "study")
     return warnings
+
+
+# ---------- drop: selected words that are not vocabulary here (commands, code, names) ----------
+
+def drop_word(store, conn, slug, lemma) -> None:
+    """Take a selected word out of this article entirely: neither learning nor known."""
+    lemma = lemma.lower()
+    with store.lock:
+        sel = store.read_json(slug, "selection.json")
+        if lemma not in sel["words"]:
+            raise ValueError(f"not a selected word: {lemma}")
+        e = vocab.find(conn, "word", lemma)
+        if e:
+            reviewed = conn.execute("SELECT 1 FROM review_log WHERE entry_id=? AND kind!='study'",
+                                    (e["id"],)).fetchone()
+            if reviewed:
+                raise ValueError(f"already reviewed, not dropped: {lemma}")
+            vocab.delete_entry(conn, e["id"])
+        judgments.forget(conn, lemma)
+        sel["words"].remove(lemma)
+        sel["dropped"] = sorted(set(sel.get("dropped", [])) | {lemma})
+        store.write_json(slug, "selection.json", sel)
+
+
+def undo_drop(store, conn, slug, lemma) -> None:
+    lemma = lemma.lower()
+    with store.lock:
+        sel = store.read_json(slug, "selection.json")
+        if lemma not in sel.get("dropped", []):
+            raise ValueError(f"not a dropped word: {lemma}")
+        w = (store.read_json(slug, "prep_clean.json") or {}).get("words", {}).get(lemma, {})
+        eid = vocab.create_entry(conn, "word", lemma, "new", meaning=w.get("meaning", ""), note=w.get("note", ""))
+        sentence = _sentence_text(store.read_json(slug, "sentences.json"), w.get("sentence"))
+        if sentence:
+            vocab.add_occurrence(conn, eid, store.meta(slug)["title"], sentence, w.get("sentence_zh", ""))
+        judgments.record(conn, [(lemma, False)], "select")
+        sel["dropped"].remove(lemma)
+        sel["words"] = sorted(set(sel["words"]) | {lemma})
+        store.write_json(slug, "selection.json", sel)
 
 
 # ---------- study ----------
@@ -198,7 +243,8 @@ def study_view(store, conn, slug, dictionary) -> dict:
     paras = {p["id"]: p for p in store.read_json(slug, "doc.json")["paragraphs"]}
     tokens = store.read_json(slug, "tokens.json")
     state = store.read_json(slug, "study_state.json", {"phrase": {}, "sense": {}})
-    selection = store.read_json(slug, "selection.json")["words"]
+    sel = store.read_json(slug, "selection.json")
+    selection = sel["words"]
     counts = {c["lemma"]: c["count"] for g in store.read_json(slug, "candidates.json").values() for c in g}
     rows = vocab.word_rows(conn, selection)
     info = dictionary.lookup_many(selection)
@@ -233,7 +279,8 @@ def study_view(store, conn, slug, dictionary) -> dict:
                         "status": st["status"] if st else None})
         return out
 
-    return {"words": words, "phrases": items("phrase"), "senses": items("sense")}
+    return {"words": words, "phrases": items("phrase"), "senses": items("sense"),
+            "dropped": sel.get("dropped", [])}
 
 
 def _remember_local_sense(store, slug, entry_id, lemma, sentence):
