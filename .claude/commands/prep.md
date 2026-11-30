@@ -15,12 +15,14 @@ You are the AI step of the English vocabulary app in this repository. The learne
 3. For each article with `"todo": "prep"`: read the file `input`, then write `write_to` as JSON:
    ```json
    {
+     "lemma_fix": {"<wrong lemma>": "<right lemma>"},
      "drop": ["<lemma>"],
      "words": {"<lemma>": {"meaning": "本文语境下的中文意思（≤30字）", "note": "词根词缀/记忆提示/用法（≤40字，可为空）", "sentence": 12, "sentence_zh": "第 12 句的自然中文翻译"}},
      "phrases": [{"text": "take into account", "words": ["take", "into", "account"], "kind": "phrasal_verb|idiom|slang|expression", "meaning": "...", "note": "...", "sentence": 30, "sentence_zh": "第 30 句的中文翻译"}],
      "senses": [{"word": "novel", "meaning": "新颖的", "note": "熟义'小说'，此处作形容词", "sentence": 5, "sentence_zh": "第 5 句的中文翻译"}]
    }
    ```
+   - `lemma_fix` (optional, `{"<wrong lemma>": "<right base form>"}`): when a selected lemma in the input is a wrong base of the word in the text (e.g. `rout` for "routing", which should be `route`), list it here and use the **right** form as the key in `words`. The script renames the entry and the article's tokens. Only fix genuine base-form mistakes, not spelling preferences.
    - `drop` (optional, list of lemmas): selected words that, **in this article**, are not English vocabulary to learn — command/program/library/file names, code identifiers, product or brand names, abbreviations used as names (e.g. `bash` used as the shell, `cd`, `pip`, `venv`, `pytest`, `scipy`, `cuda`). A dropped word is neither learned nor marked known. Only drop when it is clearly used as a name or code in every occurrence; if the article also uses it as an ordinary English word (e.g. "a bash" = a party), keep it. Do not put dropped words in `words`.
    - `words`: exactly one key per selected lemma listed in the input, except the ones in `drop`. `sentence` = id of the sentence that best shows the meaning; `sentence_zh` = a natural, faithful Chinese translation of that whole sentence (always fill it for words, phrases and senses).
    - `phrases`: only multi-word units whose meaning is NOT obvious from the individual words, so a learner who knows each word could still misread them:

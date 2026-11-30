@@ -5,6 +5,7 @@ from pathlib import Path
 from . import extract as ex
 from . import judgments, prep_import, review, textproc, vocab
 from .config import PAPER_IGNORE, PICK_P, SKIP_P
+from .db import now_iso
 
 
 # ---------- ingest ----------
@@ -148,11 +149,19 @@ def import_prep(store, conn, slug) -> list[str]:
     if stage not in ("needs_prep", "study"):
         raise ValueError(f"article is in stage {stage!r}; prep can only be imported after selection")
     raw = json.loads((store.path(slug) / "prep.json").read_text(encoding="utf-8"))
+    warnings = []
+    fixes = raw.get("lemma_fix") if isinstance(raw, dict) else None
+    for old, new in (fixes.items() if isinstance(fixes, dict) else []):
+        try:
+            fix_lemma(store, conn, slug, str(old), str(new))
+        except ValueError as e:
+            warnings.append(f"lemma_fix: {e}")
     sel = store.read_json(slug, "selection.json")
     selected, dropped = set(sel["words"]), set(sel.get("dropped", []))
     sentences = store.read_json(slug, "sentences.json")
     source = store.meta(slug)["title"]
-    clean, warnings = prep_import.validate(raw, selected, len(sentences), dropped)
+    clean, more = prep_import.validate(raw, selected, len(sentences), dropped)
+    warnings += more
     for lemma in set(clean["drop"]) - dropped:
         try:
             drop_word(store, conn, slug, lemma)
@@ -173,6 +182,56 @@ def import_prep(store, conn, slug) -> list[str]:
         store.write_json(slug, "study_state.json", {"phrase": {}, "sense": {}})
     store.set_stage(slug, "study")
     return warnings
+
+
+# ---------- lemma fix: a selected word was reduced to the wrong base (routing -> rout) ----------
+
+_LEMMA = re.compile(r"[a-z]+(?:-[a-z]+)*")
+
+
+def fix_lemma(store, conn, slug, old, new) -> None:
+    old, new = old.strip().lower(), new.strip().lower()
+    if not _LEMMA.fullmatch(new):
+        raise ValueError(f"bad lemma: {new!r}")
+    with store.lock:
+        sel = store.read_json(slug, "selection.json")
+        if old not in sel["words"]:
+            if new in sel["words"]:
+                return  # already fixed (re-import)
+            raise ValueError(f"not a selected word: {old}")
+        if old == new:
+            return
+        e_old, e_new = vocab.find(conn, "word", old), vocab.find(conn, "word", new)
+        if e_old and e_new:
+            with conn:
+                conn.execute("UPDATE OR IGNORE forms SET entry_id=? WHERE entry_id=?", (e_new["id"], e_old["id"]))
+                conn.execute("UPDATE occurrences SET entry_id=? WHERE entry_id=?", (e_new["id"], e_old["id"]))
+            vocab.delete_entry(conn, e_old["id"])
+            if e_new["state"] in ("known", "ignored"):
+                vocab.set_state(conn, e_new["id"], "new")  # selected as unknown in this article
+        elif e_old:
+            with conn:
+                conn.execute("UPDATE entries SET text=?, updated_at=? WHERE id=?", (new, now_iso(), e_old["id"]))
+        judgments.forget(conn, old)
+        judgments.record(conn, [(new, False)], "select")
+        sel["words"] = sorted((set(sel["words"]) - {old}) | {new})
+        store.write_json(slug, "selection.json", sel)
+        tokens = store.read_json(slug, "tokens.json")
+        for toks in tokens.values():
+            for t in toks:
+                if t["l"] == old:
+                    t["l"] = new
+        store.write_json(slug, "tokens.json", tokens)
+        cands = store.read_json(slug, "candidates.json")
+        for group in cands.values():
+            for c in group:
+                if c["lemma"] == old:
+                    c["lemma"] = new
+        store.write_json(slug, "candidates.json", cands)
+        clean = store.read_json(slug, "prep_clean.json")
+        if clean and old in clean.get("words", {}):
+            clean["words"].setdefault(new, clean["words"].pop(old))
+            store.write_json(slug, "prep_clean.json", clean)
 
 
 # ---------- drop: selected words that are not vocabulary here (commands, code, names) ----------
