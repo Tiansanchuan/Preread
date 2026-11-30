@@ -1,0 +1,56 @@
+KINDS = {"phrasal_verb", "idiom", "slang", "collocation"}
+
+
+def _s(v) -> str:
+    return str(v or "").strip()
+
+
+def validate(prep, selected, n_sentences):
+    if not isinstance(prep, dict):
+        raise ValueError("prep.json must be a JSON object")
+    words = prep.get("words")
+    if words is None:
+        words = {}
+    if not isinstance(words, dict):
+        raise ValueError("'words' must be an object keyed by lemma")
+
+    def sent(v):
+        return v if isinstance(v, int) and 0 <= v < n_sentences else None
+
+    warnings = []
+    out = {"words": {}, "phrases": [], "senses": []}
+    for lemma, w in words.items():
+        key = _s(lemma).lower()
+        if key not in selected:
+            warnings.append(f"word not selected, skipped: {lemma}")
+            continue
+        if not isinstance(w, dict) or not _s(w.get("meaning")):
+            warnings.append(f"word missing meaning: {lemma}")
+            continue
+        out["words"][key] = {"meaning": _s(w["meaning"]), "note": _s(w.get("note")),
+                             "sentence": sent(w.get("sentence"))}
+    for lemma in sorted(set(selected) - out["words"].keys()):
+        warnings.append(f"selected word has no explanation: {lemma}")
+
+    for i, ph in enumerate(prep.get("phrases") or []):
+        if not isinstance(ph, dict):
+            warnings.append(f"phrases[{i}] is not an object")
+            continue
+        raw = ph.get("words") or _s(ph.get("text")).split()
+        lemmas = [_s(x).lower() for x in raw if _s(x)]
+        meaning = _s(ph.get("meaning"))
+        if len(lemmas) < 2 or not meaning:
+            warnings.append(f"phrases[{i}] needs >=2 words and a meaning: {ph.get('text')}")
+            continue
+        kind = ph.get("kind") if ph.get("kind") in KINDS else "collocation"
+        out["phrases"].append({"text": " ".join(lemmas), "words": lemmas, "kind": kind,
+                               "meaning": meaning, "note": _s(ph.get("note")),
+                               "sentence": sent(ph.get("sentence"))})
+
+    for i, se in enumerate(prep.get("senses") or []):
+        if not isinstance(se, dict) or not _s(se.get("word")) or not _s(se.get("meaning")):
+            warnings.append(f"senses[{i}] needs word and meaning")
+            continue
+        out["senses"].append({"word": _s(se["word"]).lower(), "meaning": _s(se["meaning"]),
+                              "note": _s(se.get("note")), "sentence": sent(se.get("sentence"))})
+    return out, warnings
