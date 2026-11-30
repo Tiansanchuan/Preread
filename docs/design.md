@@ -83,7 +83,7 @@ p(known) = 1 / (1 + exp(-(a + b·x)))
 ```
 
 - Training data = the `judgments` table (below). Fitted on demand (when candidates are built and on the calibration page) by Newton's method, ~10 iterations over ≤ tens of thousands of rows → milliseconds. Parameters are not stored.
-- Prior: L2 penalty pulling (a, b) toward a default curve (midpoint rank 5000, i.e. p=0.5 at rank 5000), equivalent to ~30 pseudo-samples, so the first few judgments don't swing the curve.
+- Prior: a default curve (p=0.5 at rank 5000, slope −4 per decade) entered as 30 weighted pseudo-samples with soft labels at 10 log-spaced ranks (100–50000), so the first few judgments don't swing the curve and separable data still has a finite fit.
 - No time decay in v1 (each lemma keeps only its latest judgment, which already tracks change).
 
 **Judgments.** Only explicit user decisions train the model; hidden (assumed-known) words never do, so the model can't reinforce its own guesses.
@@ -92,12 +92,12 @@ p(known) = 1 / (1 + exp(-(a + b·x)))
 |---|---|
 | Selection: shown word, unchecked / checked | known / unknown |
 | Calibration answer | known / unknown |
-| Read page "don't know" | unknown |
+| Read page "不会" / "会了" | unknown / known |
 | Vocabulary page manual state change to known / learning | known / unknown |
 
 - One row per lemma, upserted (latest decision wins).
 - FSRS graduation does **not** write a judgment: a word known because it was studied says nothing about the user's prior vocabulary.
-- Words without a rank and proper nouns are never judged.
+- Ranks are looked up from ECDICT at fit time (no rank column); judged words without a rank are simply ignored by the fit. Proper nouns are never judged.
 - Migration: existing `entries` words backfill judgments — `known` → known, `new`/`learning` → unknown, `ignored` skipped.
 
 **Explicit beats model.** A word with an explicit judgment never uses p: known → already in DB, filtered out; unknown but not in DB (from calibration) → pre-checked.
@@ -106,7 +106,7 @@ p(known) = 1 / (1 + exp(-(a + b·x)))
 
 **Calibration (method A).** A page reachable from the vocabulary page; used once at first launch (prompted when judgments < 30) and optionally any time later to add words and sharpen the curve.
 
-- Pool: ECDICT entries with a frq rank, lowercase alphabetic, length ≥ 2, that are base forms, and have no judgment.
+- Pool: ECDICT entries with a frq rank, lowercase alphabetic, length ≥ 2, base forms, not capitalized-only in ECDICT (`cap` column set at build: drops *American*, *Mr*, *TV* …), with no judgment and not in `entries`.
 - Each next word: 70% drawn where the current curve is uncertain (0.3 ≤ p ≤ 0.7), 30% drawn log-uniformly across ranks 1–30000 (keeps the slope honest).
 - UI: one word at a time, buttons 认识 / 不认识; a "看释义" toggle for self-checking (does not count as an answer). Every answer is saved immediately; the user can stop at any time. Suggested length 100.
 - 认识 → `entries` row in state `known` + judgment. 不认识 → judgment only (no entry; the word will be pre-checked when it shows up in a real article, so it is learned in context).
@@ -136,8 +136,8 @@ forms(form TEXT, entry_id INTEGER, PRIMARY KEY(form, entry_id))
 entry_words(phrase_id INTEGER, word_id INTEGER, PRIMARY KEY(phrase_id, word_id)); INDEX(word_id)
 occurrences(id INTEGER PRIMARY KEY, entry_id INTEGER, source TEXT, sentence TEXT, created_at TEXT); INDEX(entry_id)
 review_log(id INTEGER PRIMARY KEY, entry_id INTEGER, rating INTEGER, kind TEXT, reviewed_at TEXT)
-judgments(lemma TEXT PRIMARY KEY, known INTEGER, rank INTEGER, source TEXT, judged_at TEXT)
-  -- source: 'select' | 'calibrate' | 'read' | 'manual'
+judgments(lemma TEXT PRIMARY KEY, known INTEGER, source TEXT, judged_at TEXT)
+  -- source: 'select' | 'calibrate' | 'read' | 'manual' | 'migrate'; backfill runs once (PRAGMA user_version 1)
 ```
 
 Hard filter loads all word lemmas into an in-memory `set` at startup / per run.
