@@ -6,3 +6,8 @@ __pycache__/
 .superpowers/
 .pytest_tmp/
 docs/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
