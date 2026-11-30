@@ -35,9 +35,9 @@ async function renderSelect() {
   mode = 'select';
   const [c, d] = await Promise.all([api(`/api/articles/${slug}/candidates`), api(`/api/articles/${slug}/read`)]);
   const words = new Set(c.words.map((w) => w.lemma));
+  const hidden = new Set(c.hidden.map((w) => w.lemma));
   const proper = new Set(c.proper.map((w) => w.lemma));
-  const total = words.size + proper.size;
-  const picked = new Set();
+  const picked = new Set(c.words.filter((w) => w.checked).map((w) => w.lemma));
   let view = 'article';
   main.innerHTML = '';
   const counter = el('b', {});
@@ -49,15 +49,17 @@ async function renderSelect() {
   };
   const toggle = (l) => { picked.has(l) ? picked.delete(l) : picked.add(l); update(); };
   const submit = async () => {
-    const selected = [...picked].filter((l) => words.has(l));
+    const selected = [...picked].filter((l) => words.has(l) || hidden.has(l));
     const proper_selected = [...picked].filter((l) => proper.has(l));
-    const rest = total - picked.size;
-    if (!confirm(`你标了 ${picked.size} 个生词。\n其余 ${rest} 个词会记为"会了"（人名、缩写等记为"忽略"），以后的文章里不会再问你。\n确定提交？`)) return;
-    await api(`/api/articles/${slug}/selection`, { method: 'POST', body: { selected, proper_selected } });
+    const known = [...words].filter((l) => !picked.has(l)).length;
+    const skipped = [...hidden].filter((l) => !picked.has(l)).length;
+    if (!confirm(`你标了 ${picked.size} 个生词，它们会进入学习。\n列表里其余 ${known} 个词记为"会了"，以后不再问你。\n` +
+      `另外 ${skipped} 个常见词这次不记录（程序推测你认识）。\n确定提交？`)) return;
+    await api(`/api/articles/${slug}/selection`, { method: 'POST', body: { selected, proper_selected, shown: [...words] } });
     load();
   };
   const viewBtn = el('button', { onclick: () => { view = view === 'article' ? 'list' : 'article'; draw(); window.scrollTo(0, 0); } });
-  const submitBtn = () => el('button', { class: 'primary', onclick: submit }, '提交：我标的是生词，其余都会');
+  const submitBtn = () => el('button', { class: 'primary', onclick: submit }, '提交：标红的是生词，其余都会');
 
   const drawArticle = () => {
     for (const p of d.paragraphs) {
@@ -66,9 +68,10 @@ async function renderSelect() {
       const node = el(p.kind === 'heading' ? 'h2' : 'p', { class: `para ${p.kind}${refs ? ' refs' : ''}` });
       let pos = 0;
       for (const t of refs ? [] : (d.tokens[p.id] || [])) {
-        if (!words.has(t.l) && !proper.has(t.l)) continue;
+        const cls = words.has(t.l) || proper.has(t.l) ? 'tok cand' : hidden.has(t.l) ? 'tok cand faint' : null;
+        if (!cls) continue;
         if (t.s > pos) node.append(p.text.slice(pos, t.s));
-        node.append(el('span', { class: 'tok cand', 'data-l': t.l, onclick: () => toggle(t.l) }, p.text.slice(t.s, t.e)));
+        node.append(el('span', { class: cls, 'data-l': t.l, onclick: () => toggle(t.l) }, p.text.slice(t.s, t.e)));
         pos = t.e;
       }
       if (pos < p.text.length) node.append(p.text.slice(pos));
@@ -78,24 +81,29 @@ async function renderSelect() {
   const chips = (items) => el('div', { class: 'chips' }, ...items.map((w) =>
     el('span', { class: 'chip', 'data-l': w.lemma, title: w.forms.join(', '), onclick: () => toggle(w.lemma) }, w.lemma)));
   const drawList = () => {
-    body.append(el('h2', {}, `生词（${c.words.length}）`), chips(c.words));
+    body.append(el('h2', {}, `需要你确认的词（${c.words.length}）`), chips(c.words));
     if (c.proper.length) body.append(el('h2', {}, `人名、缩写等（${c.proper.length}）`), chips(c.proper));
+    if (c.hidden.length) body.append(el('details', { class: 'hidden-words' },
+      el('summary', {}, `已隐藏 ${c.hidden.length} 个常见词（程序推测你认识，点开检查）`), chips(c.hidden)));
   };
   const draw = () => {
     body.innerHTML = '';
     if (view === 'article') {
-      viewBtn.textContent = '跳过原文，列出全部生词';
-      help.textContent = '在原文里点你不认识的词，标红的就是生词（同一个词的各种形式会一起标红，再点一下取消）。不想读原文的话，点"跳过原文"，程序会把这篇文章里所有不在你词库里的词列出来，直接在列表里点。';
+      viewBtn.textContent = '只看词表';
+      help.textContent = '标红的是程序猜你不认识的词：认识就点一下取消，漏掉的生词点一下标红。' +
+        '带虚线下划线的是程序推测你认识的常见词，这次不记录；不认识也可以点。';
       drawArticle();
     } else {
       viewBtn.textContent = '回到原文';
-      help.textContent = `这篇文章里所有不在你词库里的词都在下面（共 ${total} 个，越生僻越靠前）。点你不认识的，标红的就是生词。鼠标停在词上能看到它在文中的写法。`;
+      help.textContent = '下面是需要你确认的词（越生僻越靠前），标红的是程序猜你不认识的，点一下切换。鼠标停在词上能看到它在文中的写法。';
       drawList();
     }
     update();
   };
-  main.append(el('div', { class: 'select-bar' }, help, counter, submitBtn(), viewBtn), body,
-    el('p', { class: 'hint' }, '提交后：标红的词进入学习，在 Claude Code 运行 /prep 生成讲解；没标的词记为"会了"。标错了也没关系，阅读时点任何词都能改。'),
+  const calib = c.model.n < 30 ? el('p', { class: 'hint' },
+    '程序对你的词汇量还不太了解，推测可能不准。', el('a', { href: '/calibrate' }, '先做个词汇测试'), '（几分钟，随时可以停）会准很多。') : null;
+  main.append(el('div', { class: 'select-bar' }, help, counter, submitBtn(), viewBtn), calib, body,
+    el('p', { class: 'hint' }, '提交后：标红的词进入学习，在 Claude Code 运行 /prep 生成讲解；列表里没标的词记为"会了"。标错了也没关系，阅读时点任何词都能改。'),
     el('p', { class: 'actions' }, submitBtn()));
   draw();
 }

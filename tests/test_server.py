@@ -65,3 +65,35 @@ def test_delete_conflict_and_selection_guard(tmp_path, monkeypatch):
     monkeypatch.setattr(os, "rename", lambda *a, **k: (_ for _ in ()).throw(PermissionError("busy")))
     r = c.delete(f"/api/articles/{slug}")
     assert r.status_code == 409 and "删除失败" in r.json()["detail"]
+
+
+def test_selection_shown_and_judgments(tmp_path):
+    from app import judgments
+    from app.db import connect
+    c = client(tmp_path)
+    slug = c.post("/api/articles", files={"file": ("a.txt", b"We mitigate the novel risk.", "text/plain")}).json()["slug"]
+    cands = c.get(f"/api/articles/{slug}/candidates").json()
+    assert {"words", "hidden", "proper", "model"} <= set(cands)
+    r = c.post(f"/api/articles/{slug}/selection",
+               json={"selected": ["mitigate"], "proper_selected": [], "shown": ["mitigate", "novel"]})
+    assert r.status_code == 200
+    conn = connect(tmp_path / "data" / "vocab.db")
+    assert judgments.all(conn) == {"mitigate": 0, "novel": 1}
+    risk = conn.execute("SELECT 1 FROM entries WHERE text='risk'").fetchone()
+    assert risk is None
+    nid = conn.execute("SELECT id FROM entries WHERE text='novel'").fetchone()[0]
+    assert c.post(f"/api/entries/{nid}/state", json={"state": "learning"}).status_code == 200
+    assert judgments.all(conn)["novel"] == 0
+    conn.close()
+
+
+def test_calibrate_endpoints(tmp_path):
+    from tests.conftest import make_dict
+    (tmp_path / "data").mkdir()
+    make_dict(tmp_path / "data", {"apple": 500, "dwell": 5000, "hubris": 9000})
+    c = client(tmp_path)
+    assert c.get("/calibrate").status_code == 200
+    first = c.get("/api/calibrate/next").json()
+    assert first["word"]["word"] in {"apple", "dwell", "hubris"} and first["summary"]["n"] == 0
+    r = c.post("/api/calibrate/answer", json={"word": first["word"]["word"], "known": True}).json()
+    assert r["summary"]["n"] == 1 and r["word"]["word"] != first["word"]["word"]

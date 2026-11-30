@@ -6,7 +6,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import review, vocab, workflow
+from . import calibrate, judgments, review, vocab, workflow
 from .articles import ArticleStore
 from .config import Settings
 from .db import connect
@@ -19,6 +19,12 @@ STATIC = Path(__file__).parent / "static"
 class SelectionIn(BaseModel):
     selected: list[str] = []
     proper_selected: list[str] = []
+    shown: list[str] | None = None
+
+
+class AnswerIn(BaseModel):
+    word: str
+    known: bool
 
 
 class DecideIn(BaseModel):
@@ -74,7 +80,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(404, "entry not found")
         return e
 
-    for page in ("index", "article", "review", "vocab"):
+    for page in ("index", "article", "review", "vocab", "calibrate"):
         route = "/" if page == "index" else f"/{page}"
         app.add_api_route(route, (lambda p=page: FileResponse(STATIC / f"{p}.html")),
                           methods=["GET"], include_in_schema=False)
@@ -135,7 +141,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         need(slug)
         try:
             with db() as conn:
-                workflow.submit_selection(store, conn, slug, body.selected, body.proper_selected)
+                workflow.submit_selection(store, conn, slug, body.selected, body.proper_selected,
+                                          shown=body.shown)
         except ValueError as e:
             raise HTTPException(400, str(e))
         return store.meta(slug)
@@ -226,7 +233,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/api/entries/{entry_id}/state")
     def set_state(entry_id: int, body: StateIn):
         with db() as conn:
-            entry_or_404(conn, entry_id)
+            e = entry_or_404(conn, entry_id)
+            if e["type"] == "word" and e["parent_id"] == 0 and body.state in ("known", "new", "learning"):
+                judgments.record(conn, [(e["text"], body.state == "known")], "manual")
             if body.state == "learning":
                 return review.start_learning(conn, entry_id)
             try:
@@ -265,6 +274,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 return review.rate(conn, entry_id, body.rating)
             except ValueError as e:
                 raise HTTPException(400, str(e))
+
+    # ----- calibration -----
+    def calibration(conn):
+        return {"word": calibrate.next_word(conn, dictionary),
+                "summary": calibrate.summary(conn, dictionary)}
+
+    @app.get("/api/calibrate/next")
+    def calibrate_next():
+        with db() as conn:
+            return calibration(conn)
+
+    @app.post("/api/calibrate/answer")
+    def calibrate_answer(body: AnswerIn):
+        with db() as conn:
+            calibrate.answer(conn, body.word, body.known)
+            return calibration(conn)
 
     @app.get("/api/vocab")
     def vocab_list(q: str = "", type: str = "", state: str = "", offset: int = 0):
