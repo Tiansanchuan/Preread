@@ -36,50 +36,68 @@ async function renderSelect() {
   const [c, d] = await Promise.all([api(`/api/articles/${slug}/candidates`), api(`/api/articles/${slug}/read`)]);
   const words = new Set(c.words.map((w) => w.lemma));
   const proper = new Set(c.proper.map((w) => w.lemma));
+  const total = words.size + proper.size;
   const picked = new Set();
+  let view = 'article';
   main.innerHTML = '';
   const counter = el('b', {});
+  const help = el('div', { class: 'select-help' });
+  const body = el('div', {});
   const update = () => {
-    counter.textContent = `已标 ${picked.size} 个`;
-    main.querySelectorAll('.tok.cand').forEach((s) => s.classList.toggle('picked', picked.has(s.dataset.l)));
+    counter.textContent = `已标 ${picked.size} 个生词`;
+    body.querySelectorAll('[data-l]').forEach((n) => n.classList.toggle('picked', picked.has(n.dataset.l)));
   };
-  const submit = async (rest_known) => {
+  const toggle = (l) => { picked.has(l) ? picked.delete(l) : picked.add(l); update(); };
+  const submit = async () => {
     const selected = [...picked].filter((l) => words.has(l));
     const proper_selected = [...picked].filter((l) => proper.has(l));
-    const rest = words.size + proper.size - picked.size;
-    const msg = rest_known
-      ? `标了 ${picked.size} 个生词，其余 ${rest} 个词记为"会了"（人名、缩写等记为"忽略"），以后不再出现。确定？`
-      : `只加入这 ${picked.size} 个生词，其余 ${rest} 个词不记录，下次遇到还会让你选。确定？`;
-    if (!confirm(msg)) return;
-    await api(`/api/articles/${slug}/selection`, { method: 'POST', body: { selected, proper_selected, rest_known } });
+    const rest = total - picked.size;
+    if (!confirm(`你标了 ${picked.size} 个生词。\n其余 ${rest} 个词会记为"会了"（人名、缩写等记为"忽略"），以后的文章里不会再问你。\n确定提交？`)) return;
+    await api(`/api/articles/${slug}/selection`, { method: 'POST', body: { selected, proper_selected } });
     load();
   };
-  const buttons = () => [
-    el('button', { class: 'primary', onclick: () => submit(true), title: '没点的词都记为"会了"' }, '提交：其他词我都会'),
-    el('button', { onclick: () => submit(false), title: '没点的词不记录，下次还会出现' }, '只加入生词'),
-  ];
-  main.append(el('div', { class: 'select-bar' },
-    el('span', {}, '点击你不认识的词（同一个词的所有形式会一起标出，再点取消）'),
-    counter, ...buttons()));
-  for (const p of d.paragraphs) {
-    if (['figure', 'table', 'formula'].includes(p.kind)) { main.append(figureNode(p)); continue; }
-    const refs = d.refs_start !== null && p.id >= d.refs_start;
-    const node = el(p.kind === 'heading' ? 'h2' : 'p', { class: `para ${p.kind}${refs ? ' refs' : ''}` });
-    let pos = 0;
-    for (const t of refs ? [] : (d.tokens[p.id] || [])) {
-      if (!words.has(t.l) && !proper.has(t.l)) continue;
-      if (t.s > pos) node.append(p.text.slice(pos, t.s));
-      node.append(el('span', { class: 'tok cand', 'data-l': t.l, onclick: () => {
-        picked.has(t.l) ? picked.delete(t.l) : picked.add(t.l);
-        update();
-      } }, p.text.slice(t.s, t.e)));
-      pos = t.e;
+  const viewBtn = el('button', { onclick: () => { view = view === 'article' ? 'list' : 'article'; draw(); window.scrollTo(0, 0); } });
+  const submitBtn = () => el('button', { class: 'primary', onclick: submit }, '提交：我标的是生词，其余都会');
+
+  const drawArticle = () => {
+    for (const p of d.paragraphs) {
+      if (['figure', 'table', 'formula'].includes(p.kind)) { body.append(figureNode(p)); continue; }
+      const refs = d.refs_start !== null && p.id >= d.refs_start;
+      const node = el(p.kind === 'heading' ? 'h2' : 'p', { class: `para ${p.kind}${refs ? ' refs' : ''}` });
+      let pos = 0;
+      for (const t of refs ? [] : (d.tokens[p.id] || [])) {
+        if (!words.has(t.l) && !proper.has(t.l)) continue;
+        if (t.s > pos) node.append(p.text.slice(pos, t.s));
+        node.append(el('span', { class: 'tok cand', 'data-l': t.l, onclick: () => toggle(t.l) }, p.text.slice(t.s, t.e)));
+        pos = t.e;
+      }
+      if (pos < p.text.length) node.append(p.text.slice(pos));
+      body.append(node);
     }
-    if (pos < p.text.length) node.append(p.text.slice(pos));
-    main.append(node);
-  }
-  main.append(el('p', { class: 'actions' }, ...buttons()));
-  update();
+  };
+  const chips = (items) => el('div', { class: 'chips' }, ...items.map((w) =>
+    el('span', { class: 'chip', 'data-l': w.lemma, title: w.forms.join(', '), onclick: () => toggle(w.lemma) }, w.lemma)));
+  const drawList = () => {
+    body.append(el('h2', {}, `生词（${c.words.length}）`), chips(c.words));
+    if (c.proper.length) body.append(el('h2', {}, `人名、缩写等（${c.proper.length}）`), chips(c.proper));
+  };
+  const draw = () => {
+    body.innerHTML = '';
+    if (view === 'article') {
+      viewBtn.textContent = '跳过原文，列出全部生词';
+      help.textContent = '在原文里点你不认识的词，标红的就是生词（同一个词的各种形式会一起标红，再点一下取消）。不想读原文的话，点"跳过原文"，程序会把这篇文章里所有不在你词库里的词列出来，直接在列表里点。';
+      drawArticle();
+    } else {
+      viewBtn.textContent = '回到原文';
+      help.textContent = `这篇文章里所有不在你词库里的词都在下面（共 ${total} 个，越生僻越靠前）。点你不认识的，标红的就是生词。鼠标停在词上能看到它在文中的写法。`;
+      drawList();
+    }
+    update();
+  };
+  main.append(el('div', { class: 'select-bar' }, help, counter, submitBtn(), viewBtn), body,
+    el('p', { class: 'hint' }, '提交后：标红的词进入学习，在 Claude Code 运行 /prep 生成讲解；没标的词记为"会了"。标错了也没关系，阅读时点任何词都能改。'),
+    el('p', { class: 'actions' }, submitBtn()));
+  draw();
 }
 
 function renderWaiting(stage) {

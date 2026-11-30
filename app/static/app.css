@@ -37,7 +37,11 @@ table { width:100%; border-collapse: collapse; } td, th { border-bottom:1px soli
 .select-bar { position:sticky; top:45px; z-index:4; display:flex; gap:12px; align-items:center; flex-wrap:wrap; background:#fff; border:1px solid var(--line); border-radius:10px; padding:8px 12px; margin-bottom:12px; font-size:14px; }
 .tok.cand { cursor:pointer; border-radius:3px; }
 .tok.cand:hover { background:#f3f4f6; }
-.tok.cand.picked { background:#fecaca; color:#991b1b; }
+[data-l].picked { background:#fecaca; color:#991b1b; border-color:#fca5a5; }
 .ex mark { background:#fde68a; color:inherit; border-radius:3px; padding:0 2px; font-weight:600; }
 button.link { border:none; background:none; color:var(--accent); padding:0 4px; text-decoration:underline; }
 .ex-zh { color:#374151; font-size:14px; margin-top:2px; }
+.select-help { flex-basis:100%; color:var(--muted); line-height:1.5; }
+.chips { display:flex; flex-wrap:wrap; gap:6px; }
+.chip { padding:2px 10px; border:1px solid var(--line); border-radius:14px; background:#fff; cursor:pointer; }
+.chip:hover { background:#f3f4f6; }
