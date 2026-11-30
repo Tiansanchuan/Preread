@@ -13,6 +13,14 @@ def _int(v) -> int:
         return 0
 
 
+def _base(exchange: str) -> str:
+    """ECDICT exchange field: '0:<lemma>' names the base form of an inflected entry."""
+    for part in exchange.split("/"):
+        if part.startswith("0:"):
+            return part[2:].strip().lower()
+    return ""
+
+
 def build(csv_path, db_path) -> int:
     csv.field_size_limit(10 ** 8)
     Path(db_path).parent.mkdir(parents=True, exist_ok=True)
@@ -20,13 +28,14 @@ def build(csv_path, db_path) -> int:
     conn.executescript(
         "DROP TABLE IF EXISTS dict;"
         "CREATE TABLE dict(word TEXT PRIMARY KEY, phonetic TEXT, translation TEXT,"
-        " tag TEXT, bnc INTEGER, frq INTEGER);")
+        " tag TEXT, bnc INTEGER, frq INTEGER, base TEXT);")
     with open(csv_path, encoding="utf-8", newline="") as f:
         rows = ((r["word"].strip().lower(), r.get("phonetic") or "",
                  (r.get("translation") or "").replace("\\n", "\n").strip(),
-                 r.get("tag") or "", _int(r.get("bnc")), _int(r.get("frq")))
+                 r.get("tag") or "", _int(r.get("bnc")), _int(r.get("frq")),
+                 _base(r.get("exchange") or ""))
                 for r in csv.DictReader(f) if (r.get("word") or "").strip())
-        conn.executemany("INSERT OR IGNORE INTO dict VALUES (?,?,?,?,?,?)", rows)
+        conn.executemany("INSERT OR IGNORE INTO dict VALUES (?,?,?,?,?,?,?)", rows)
     conn.commit()
     n = conn.execute("SELECT COUNT(*) FROM dict").fetchone()[0]
     conn.close()
@@ -61,6 +70,18 @@ class Dictionary:
             chunk = words[i:i + 500]
             q = "SELECT * FROM dict WHERE word IN (%s)" % ",".join("?" * len(chunk))
             out.update({r["word"]: self._fmt(r) for r in c.execute(q, chunk)})
+        return out
+
+    def bases(self, words) -> dict:
+        """{word: base form ('' if the word is itself a base)} for words present in the dictionary."""
+        c = self._c()
+        if c is None:
+            return {}
+        words, out = list({w.lower() for w in words}), {}
+        for i in range(0, len(words), 500):
+            chunk = words[i:i + 500]
+            q = "SELECT word, base FROM dict WHERE word IN (%s)" % ",".join("?" * len(chunk))
+            out.update({r["word"]: r["base"] or "" for r in c.execute(q, chunk)})
         return out
 
     def lookup(self, word):

@@ -9,6 +9,7 @@ from . import workflow
 from .articles import ArticleStore
 from .config import Settings
 from .db import connect
+from .dictionary import Dictionary
 
 
 def _print(obj) -> None:
@@ -54,7 +55,7 @@ def main(argv=None) -> int:
             _print(workflow.status(store, conn))
         elif args.cmd == "ocr-done":
             try:
-                workflow.finish_ocr(store, conn, args.slug)
+                workflow.finish_ocr(store, conn, args.slug, Dictionary(settings.ecdict_path))
             except (OSError, ValueError) as e:
                 print(f"ERROR: {e}")
                 return 1

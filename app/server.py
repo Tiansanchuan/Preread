@@ -92,7 +92,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         slug = store.create(file.filename, file.file.read())
         try:
             with db() as conn:
-                workflow.ingest(store, conn, slug)
+                workflow.ingest(store, conn, slug, dictionary)
         except Exception as e:  # parsing failures are reported to the user
             try:
                 store.delete(slug)

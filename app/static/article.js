@@ -5,6 +5,7 @@ const popup = document.getElementById('popup');
 const phraseBtn = document.getElementById('phrase-btn');
 const modal = document.getElementById('modal');
 let tab = sessionStorage.getItem('tab:' + slug) || 'study';
+let mode = '';
 
 async function load() {
   const meta = await api(`/api/articles/${slug}`);
@@ -23,27 +24,54 @@ async function load() {
 }
 
 // ---------- select ----------
+function figureNode(p) {
+  const label = { figure: '图', table: '表格', formula: '公式' }[p.kind];
+  return el('div', { class: 'figure', onclick: p.image ? () => showImage(p.image) : null },
+    `[${label}]${p.image ? ' 点击查看' : ''}`);
+}
+
 async function renderSelect() {
-  const d = await api(`/api/articles/${slug}/candidates`);
+  mode = 'select';
+  const [c, d] = await Promise.all([api(`/api/articles/${slug}/candidates`), api(`/api/articles/${slug}/read`)]);
+  const words = new Set(c.words.map((w) => w.lemma));
+  const proper = new Set(c.proper.map((w) => w.lemma));
+  const picked = new Set();
   main.innerHTML = '';
-  main.append(el('p', { class: 'hint' },
-    `勾选你不会的词（已按难度排序，生僻词在前）。未勾选的候选词会记为"会了"，未勾选的专有名词会记为"忽略"。`));
-  const section = (title, items, name) => [
-    el('h2', {}, `${title}（${items.length}）`),
-    el('div', { class: 'cands' }, ...items.map((c) => el('label', { class: 'cand', title: c.translation || '' },
-      el('input', { type: 'checkbox', name, value: c.lemma }),
-      el('b', {}, c.lemma),
-      el('span', { class: 'meta' }, [c.forms.join(', '), `×${c.count}`, ...c.tags].join('  ')),
-      el('div', { class: 'ex' }, c.example)))),
-  ];
-  main.append(...section('候选词', d.words, 'w'), ...section('可能是专有名词', d.proper, 'p'));
-  main.append(el('p', {}, el('button', { class: 'primary', onclick: async () => {
-    const pick = (n) => [...main.querySelectorAll(`input[name=${n}]:checked`)].map((i) => i.value);
-    const selected = pick('w'), proper_selected = pick('p');
-    if (!confirm(`选了 ${selected.length + proper_selected.length} 个生词，其余记为"会了 / 忽略"。确定提交？`)) return;
+  const counter = el('b', {});
+  const update = () => {
+    counter.textContent = `已标 ${picked.size} 个`;
+    main.querySelectorAll('.tok.cand').forEach((s) => s.classList.toggle('picked', picked.has(s.dataset.l)));
+  };
+  const submit = async () => {
+    const selected = [...picked].filter((l) => words.has(l));
+    const proper_selected = [...picked].filter((l) => proper.has(l));
+    const rest = words.size + proper.size - picked.size;
+    if (!confirm(`标了 ${picked.size} 个生词。其余 ${rest} 个词会记为"会了"（人名、缩写等记为"忽略"）。确定提交？`)) return;
     await api(`/api/articles/${slug}/selection`, { method: 'POST', body: { selected, proper_selected } });
     load();
-  } }, '提交选词')));
+  };
+  main.append(el('div', { class: 'select-bar' },
+    el('span', {}, '点击你不认识的词（同一个词的所有形式会一起标出，再点取消）'),
+    counter, el('button', { class: 'primary', onclick: submit }, '提交选词')));
+  for (const p of d.paragraphs) {
+    if (['figure', 'table', 'formula'].includes(p.kind)) { main.append(figureNode(p)); continue; }
+    const refs = d.refs_start !== null && p.id >= d.refs_start;
+    const node = el(p.kind === 'heading' ? 'h2' : 'p', { class: `para ${p.kind}${refs ? ' refs' : ''}` });
+    let pos = 0;
+    for (const t of refs ? [] : (d.tokens[p.id] || [])) {
+      if (!words.has(t.l) && !proper.has(t.l)) continue;
+      if (t.s > pos) node.append(p.text.slice(pos, t.s));
+      node.append(el('span', { class: 'tok cand', 'data-l': t.l, onclick: () => {
+        picked.has(t.l) ? picked.delete(t.l) : picked.add(t.l);
+        update();
+      } }, p.text.slice(t.s, t.e)));
+      pos = t.e;
+    }
+    if (pos < p.text.length) node.append(p.text.slice(pos));
+    main.append(node);
+  }
+  main.append(el('p', {}, el('button', { class: 'primary', onclick: submit }, '提交选词')));
+  update();
 }
 
 function renderWaiting(stage) {
@@ -55,6 +83,7 @@ function renderWaiting(stage) {
 
 // ---------- study ----------
 async function renderStudy() {
+  mode = 'study';
   const d = await api(`/api/articles/${slug}/study`);
   const showNote = localStorage.getItem('showNote') !== '0';
   main.innerHTML = '';
@@ -110,18 +139,14 @@ function candCard(kind, c, title, showNote) {
 
 // ---------- read ----------
 async function renderRead() {
+  mode = 'read';
   const d = await api(`/api/articles/${slug}/read`);
   const y = window.scrollY;
   main.innerHTML = '';
   const group = (list) => list.reduce((m, x) => ((m[x.para] ||= []).push(x), m), {});
   const phraseAt = group(d.phrases), senseAt = group(d.senses);
   for (const p of d.paragraphs) {
-    if (['figure', 'table', 'formula'].includes(p.kind)) {
-      const label = { figure: '图', table: '表格', formula: '公式' }[p.kind];
-      main.append(el('div', { class: 'figure', onclick: p.image ? () => showImage(p.image) : null },
-        `[${label}]${p.image ? ' 点击查看' : ''}`));
-      continue;
-    }
+    if (['figure', 'table', 'formula'].includes(p.kind)) { main.append(figureNode(p)); continue; }
     const refs = d.refs_start !== null && p.id >= d.refs_start;
     const node = el(p.kind === 'heading' ? 'h2' : 'p', { class: `para ${p.kind}${refs ? ' refs' : ''}`, 'data-para': p.id });
     renderTokens(node, p, refs ? [] : (d.tokens[p.id] || []), d.states, phraseAt[p.id] || [], senseAt[p.id] || []);
@@ -191,6 +216,7 @@ document.addEventListener('click', (ev) => { if (!popup.contains(ev.target)) pop
 
 document.addEventListener('mouseup', (ev) => {
   if (ev.target === phraseBtn) return;
+  if (mode !== 'read') { phraseBtn.hidden = true; return; }
   const sel = getSelection();
   phraseBtn.hidden = true;
   if (!sel.rangeCount || sel.isCollapsed) return;

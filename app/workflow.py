@@ -9,20 +9,20 @@ from .config import PAPER_IGNORE
 
 # ---------- ingest ----------
 
-def ingest(store, conn, slug) -> str:
+def ingest(store, conn, slug, dictionary=None) -> str:
     meta = store.meta(slug)
     d = store.path(slug)
     paragraphs, needs_ocr = ex.extract(d / meta["source_file"], d)
     if needs_ocr:
         store.set_stage(slug, "needs_ocr")
         return "needs_ocr"
-    process_paragraphs(store, conn, slug, paragraphs)
+    process_paragraphs(store, conn, slug, paragraphs, dictionary)
     return "select"
 
 
-def process_paragraphs(store, conn, slug, paragraphs) -> None:
+def process_paragraphs(store, conn, slug, paragraphs, dictionary=None) -> None:
     refs = ex.find_references_start(paragraphs)
-    sentences, tokens = textproc.analyze(paragraphs)
+    sentences, tokens = textproc.analyze(paragraphs, dictionary)
     store.write_json(slug, "doc.json", {"paragraphs": paragraphs, "refs_start": refs})
     store.write_json(slug, "sentences.json", sentences)
     store.write_json(slug, "tokens.json", tokens)
@@ -32,9 +32,9 @@ def process_paragraphs(store, conn, slug, paragraphs) -> None:
     store.set_stage(slug, "select")
 
 
-def finish_ocr(store, conn, slug) -> None:
+def finish_ocr(store, conn, slug, dictionary=None) -> None:
     md = (store.path(slug) / "ocr.md").read_text(encoding="utf-8")
-    process_paragraphs(store, conn, slug, ex.paragraphs_from_markdown(md))
+    process_paragraphs(store, conn, slug, ex.paragraphs_from_markdown(md), dictionary)
 
 
 # ---------- selection ----------
