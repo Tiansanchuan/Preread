@@ -41,3 +41,5 @@ table { width:100%; border-collapse: collapse; } td, th { border-bottom:1px soli
 .ex mark { background:#fde68a; color:inherit; border-radius:3px; padding:0 2px; font-weight:600; }
 button.link { border:none; background:none; color:var(--accent); padding:0 4px; text-decoration:underline; }
 .ex-zh { color:#374151; font-size:14px; margin-top:2px; }
+.select-help { flex-basis:100%; color:var(--muted); line-height:1.5; }
+.select-help b { color:var(--fg); }
