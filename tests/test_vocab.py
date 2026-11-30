@@ -76,3 +76,14 @@ def test_search_stats_missing(conn):
     missing = vocab.missing_meanings(conn)
     assert [m["text"] for m in missing] == ["apply"]
     assert b not in [m["id"] for m in missing]
+
+
+def test_add_sense_after_delete(conn):
+    s1 = vocab.add_sense(conn, "novel", "new", "新颖的")
+    s2 = vocab.add_sense(conn, "novel", "new", "长篇的")
+    vocab.delete_entry(conn, s1)
+    s3 = vocab.add_sense(conn, "novel", "new", "第三")
+    assert s3 != s2
+    e = vocab.get_entry(conn, s3)
+    assert e["text"] == "novel#3"
+    assert e["meaning"] == "第三"

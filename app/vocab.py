@@ -103,8 +103,9 @@ def add_phrase(conn, lemmas, state, meaning="", note="") -> int:
 def add_sense(conn, lemma, state, meaning="", note="") -> int:
     lemma = lemma.lower()
     parent = create_entry(conn, "word", lemma, "known")
-    n = conn.execute("SELECT COUNT(*) FROM entries WHERE type='sense' AND parent_id=?",
-                     (parent,)).fetchone()[0]
+    nums = [int(r[0].rsplit("#", 1)[1]) for r in conn.execute(
+        "SELECT text FROM entries WHERE type='sense' AND parent_id=?", (parent,))]
+    n = max(nums, default=0)
     return create_entry(conn, "sense", f"{lemma}#{n + 1}", state, parent_id=parent,
                         meaning=meaning, note=note)
 
