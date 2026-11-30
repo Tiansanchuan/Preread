@@ -18,3 +18,29 @@ def test_store_lifecycle(store):
     assert not store.exists(slug)
     with pytest.raises(ValueError):
         store.path("../etc")
+
+
+def test_concurrent_record_click(store):
+    import threading
+    from app import workflow
+    slug = store.create("a.txt", b"x")
+    errs = []
+
+    def work(i):
+        try:
+            workflow.record_click(store, slug, [i, i + 100])
+        except Exception as e:  # pragma: no cover
+            errs.append(e)
+
+    ts = [threading.Thread(target=work, args=(i,)) for i in range(40)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert not errs
+    assert store.read_json(slug, "clicked.json") == sorted(set(range(40)) | set(range(100, 140)))
+
+
+def test_list_skips_corrupt_meta(store):
+    slug = store.create("a.txt", b"x")
+    bad = store.create("b.txt", b"x")
+    (store.path(bad) / "meta.json").write_text("{oops", encoding="utf-8")
+    assert [m["slug"] for m in store.list()] == [slug]

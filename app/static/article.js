@@ -184,7 +184,7 @@ async function openPopup(ev, t, st, phrases, sense) {
   const ids = [st && st.state === 'learning' ? st.id : null,
     ...phrases.filter((p) => p.state === 'learning').map((p) => p.id),
     sense ? sense.id : null].filter(Boolean);
-  for (const id of ids) api(`/api/articles/${slug}/clicked`, { method: 'POST', body: { entry_id: id } });
+  if (ids.length) api(`/api/articles/${slug}/clicked`, { method: 'POST', body: { entry_ids: ids } }).catch(() => {});
 }
 
 document.addEventListener('click', (ev) => { if (!popup.contains(ev.target)) popup.hidden = true; });

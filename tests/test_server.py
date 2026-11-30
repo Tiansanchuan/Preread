@@ -39,7 +39,7 @@ def test_full_flow(tmp_path, monkeypatch):
     read = c.get(f"/api/articles/{slug}/read").json()
     assert read["states"]["mitigate"]["state"] == "learning"
     assert c.post(f"/api/articles/{slug}/mark", json={"lemma": "risk", "sentence": 0, "action": "unknown"}).status_code == 200
-    assert c.post(f"/api/articles/{slug}/clicked", json={"entry_id": wid}).status_code == 200
+    assert c.post(f"/api/articles/{slug}/clicked", json={"entry_ids": [wid]}).status_code == 200
     assert c.post(f"/api/articles/{slug}/done").json() == {"reviewed": 0}
     assert c.get("/api/dict/mitigate").json()["entry"]["id"] == wid
 

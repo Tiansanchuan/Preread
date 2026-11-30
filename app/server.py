@@ -38,7 +38,7 @@ class PhraseIn(BaseModel):
 
 
 class ClickIn(BaseModel):
-    entry_id: int
+    entry_ids: list[int]
 
 
 class StateIn(BaseModel):
@@ -173,7 +173,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/api/articles/{slug}/clicked")
     def clicked(slug: str, body: ClickIn):
         need(slug)
-        workflow.record_click(store, slug, body.entry_id)
+        workflow.record_click(store, slug, body.entry_ids)
         return {"ok": True}
 
     @app.post("/api/articles/{slug}/done")

@@ -49,7 +49,7 @@ def test_user_phrase_and_finish(store, conn):
     assert vocab.get_entry(conn, pid)["text"] == "figure it out"
     cost = vocab.find(conn, "word", "cost")["id"]
     review.start_learning(conn, cost, now=datetime.now(timezone.utc) - timedelta(days=3))
-    workflow.record_click(store, slug, cost)
+    workflow.record_click(store, slug, [cost])
     n = workflow.finish_reading(store, conn, slug)
     assert n == 1  # cost (phrase was studied just now → skipped)
     last = conn.execute("SELECT rating FROM review_log WHERE entry_id=? ORDER BY id DESC", (cost,)).fetchone()[0]

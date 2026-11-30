@@ -1,6 +1,9 @@
 import json
 import re
+import os
 import shutil
+import threading
+import time
 import uuid
 from datetime import datetime
 from pathlib import Path
@@ -11,6 +14,8 @@ _SLUG = re.compile(r"^[a-z0-9-]+$")
 
 
 class ArticleStore:
+    lock = threading.RLock()  # shared by all instances
+
     def __init__(self, root):
         self.root = Path(root)
         self.root.mkdir(parents=True, exist_ok=True)
@@ -48,8 +53,18 @@ class ArticleStore:
         return json.loads(f.read_text(encoding="utf-8"))
 
     def write_json(self, slug, name, obj) -> None:
-        (self.path(slug) / name).write_text(json.dumps(obj, ensure_ascii=False, indent=1),
-                                           encoding="utf-8")
+        f = self.path(slug) / name
+        tmp = f.with_name(f.name + ".tmp")
+        with self.lock:
+            tmp.write_text(json.dumps(obj, ensure_ascii=False, indent=1), encoding="utf-8")
+            for attempt in range(5):
+                try:
+                    os.replace(tmp, f)
+                    return
+                except PermissionError:
+                    if attempt == 4:
+                        raise
+                    time.sleep(0.05)
 
     def meta(self, slug) -> dict:
         m = self.read_json(slug, "meta.json")
@@ -58,14 +73,20 @@ class ArticleStore:
         return m
 
     def update_meta(self, slug, **kw) -> None:
-        self.write_json(slug, "meta.json", {**self.meta(slug), **kw})
+        with self.lock:
+            self.write_json(slug, "meta.json", {**self.meta(slug), **kw})
 
     def set_stage(self, slug, stage) -> None:
         self.update_meta(slug, stage=stage)
 
     def list(self) -> list[dict]:
-        metas = [json.loads(f.read_text(encoding="utf-8")) for f in self.root.glob("*/meta.json")]
+        metas = []
+        for f in self.root.glob("*/meta.json"):
+            try:
+                metas.append(json.loads(f.read_text(encoding="utf-8")))
+            except (json.JSONDecodeError, OSError):
+                continue
         return sorted(metas, key=lambda m: (m["created_at"], m["slug"]), reverse=True)
 
     def delete(self, slug) -> None:
-        shutil.rmtree(self.path(slug), ignore_errors=True)
+        shutil.rmtree(self.path(slug))

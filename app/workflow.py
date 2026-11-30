@@ -169,9 +169,10 @@ def study_view(store, conn, slug, dictionary) -> dict:
 
 
 def _remember_local_sense(store, slug, entry_id, lemma, sentence):
-    local = store.read_json(slug, "local_senses.json", [])
-    local.append({"id": entry_id, "lemma": lemma, "sentence": sentence})
-    store.write_json(slug, "local_senses.json", local)
+    with store.lock:
+        local = store.read_json(slug, "local_senses.json", [])
+        local.append({"id": entry_id, "lemma": lemma, "sentence": sentence})
+        store.write_json(slug, "local_senses.json", local)
 
 
 def decide_candidate(store, conn, slug, kind, index, add):
@@ -179,6 +180,11 @@ def decide_candidate(store, conn, slug, kind, index, add):
         raise ValueError(kind)
     clean = store.read_json(slug, "prep_clean.json")
     item = clean[kind + "s"][index]
+    with store.lock:
+        return _decide_locked(store, conn, slug, kind, index, add, item)
+
+
+def _decide_locked(store, conn, slug, kind, index, add, item):
     state = store.read_json(slug, "study_state.json", {"phrase": {}, "sense": {}})
     if str(index) in state[kind]:
         return state[kind][str(index)].get("id")
@@ -332,10 +338,13 @@ def add_user_phrase(store, conn, slug, para, start, end) -> int:
     return eid
 
 
-def record_click(store, slug, entry_id) -> None:
-    clicked = set(store.read_json(slug, "clicked.json", []))
-    clicked.add(int(entry_id))
-    store.write_json(slug, "clicked.json", sorted(clicked))
+def record_click(store, slug, entry_ids) -> None:
+    if isinstance(entry_ids, int):
+        entry_ids = [entry_ids]
+    with store.lock:
+        clicked = set(store.read_json(slug, "clicked.json", []))
+        clicked.update(int(i) for i in entry_ids)
+        store.write_json(slug, "clicked.json", sorted(clicked))
 
 
 def finish_reading(store, conn, slug, now=None) -> int:
