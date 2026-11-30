@@ -21,7 +21,7 @@ def _suffix_candidates(f: str) -> list[str]:
     c = []
     if f.endswith("ies"):
         c.append(f[:-3] + "y")
-    if f.endswith("es"):
+    if f.endswith("es") and f[:-2].endswith(("s", "x", "z", "ch", "sh", "o")):
         c.append(f[:-2])
     if f.endswith("s") and not f.endswith("ss"):
         c.append(f[:-1])
@@ -38,18 +38,37 @@ def _suffix_candidates(f: str) -> list[str]:
     return [x for x in c if len(x) >= 3]
 
 
-def refine_lemma(form: str, lemma: str, tag: str, lex: dict) -> str:
-    """Correct spaCy's lemma with the dictionary. `lex` maps known words to their base ('' = is a base)."""
+def _most_common_base(f, first, lex, rank):
+    """ECDICT sometimes names a rare base for an ambiguous form (routing → rout, not route):
+    among the plausible bases, take the most frequent one."""
+    if not rank:
+        return first
+    alts = {first} | {c for c in _suffix_candidates(f) if lex.get(c) == ""}
+    if lex.get(f):
+        alts.add(lex[f])
+    best = min(alts, key=lambda w: rank.get(w) or 10 ** 9)
+    # switch only when clearly more common, so close calls (hated: hate / hat) keep the first guess
+    return best if (rank.get(best) or 10 ** 9) * 4 <= (rank.get(first) or 10 ** 9) else first
+
+
+def refine_lemma(form: str, lemma: str, tag: str, lex: dict, rank: dict | None = None) -> str:
+    """Correct spaCy's lemma with the dictionary. `lex` maps known words to their base ('' = is a base);
+    `rank` maps words to their frequency rank (optional)."""
     f, l = form.lower(), lemma.lower()
     if l != f and l in lex:
-        return l
+        if tag not in _SUFFIX_OK:
+            return l
+        if rank and lex.get(f) and lex[f] != l and lex[f] in lex:
+            # spaCy and the dictionary disagree (hated: spaCy "hat", ECDICT "hate"): take the commoner
+            l = min((l, lex[f]), key=lambda w: rank.get(w) or 10 ** 9)
+        return _most_common_base(f, l, lex, rank)
     if tag in _INFLECTED or l not in lex:
         if lex.get(f):
-            return lex[f]
+            return _most_common_base(f, lex[f], lex, rank) if tag in _SUFFIX_OK else lex[f]
         if l not in lex and tag in _SUFFIX_OK:
             for cand in _suffix_candidates(f):
                 if cand in lex:
-                    return lex[cand] or cand
+                    return _most_common_base(f, lex[cand] or cand, lex, rank)
     if l not in lex and l != f and f not in lex:
         return f  # unknown word (e.g. tech jargon): keep the surface form rather than a bad guess
     return l
@@ -103,8 +122,9 @@ def analyze(paragraphs, dictionary=None):
             words |= {f, tok["l"], *_suffix_candidates(f)}
         lex = dictionary.bases(words)
         if lex:
+            rank = {w: d["rank"] for w, d in dictionary.lookup_many(lex).items() if d["rank"]}
             for tok, text, tag in raw:
-                tok["l"] = refine_lemma(text, tok["l"], tag, lex)
+                tok["l"] = refine_lemma(text, tok["l"], tag, lex, rank)
     return sentences, tokens
 
 

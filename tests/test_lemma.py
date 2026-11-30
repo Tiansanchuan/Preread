@@ -59,3 +59,31 @@ def test_unknown_word_keeps_surface_form(tmp_path):
     d = _lex(tmp_path)
     got = _lemmas("Engineers refactored it early.", d)
     assert got["refactored"] == "refactored"   # spaCy guesses "refactore"
+
+
+def test_ambiguous_base_prefers_more_common_word():
+    from app.textproc import refine_lemma
+    lex = {"routing": "rout", "routed": "rout", "rout": "", "route": "", "hoping": "hope", "hope": "",
+           "hop": "", "hopping": "hop", "dying": "die", "die": "", "dye": ""}
+    rank = {"route": 2400, "rout": 30000, "hope": 300, "hop": 9000, "die": 500, "dye": 15000}
+    assert refine_lemma("routing", "route", "VBG", lex, rank) == "route"
+    assert refine_lemma("routing", "routing", "VBG", lex, rank) == "route"
+    assert refine_lemma("routed", "routed", "VBN", lex, rank) == "route"
+    assert refine_lemma("hoping", "hop", "VBG", lex, rank) == "hope"   # spaCy really says "hop"
+    assert refine_lemma("hopping", "hopping", "VBG", lex, rank) == "hop"
+    assert refine_lemma("dying", "dying", "VBG", lex, rank) == "die"
+
+
+def test_close_calls_and_es_plurals_keep_the_first_guess():
+    from app.textproc import refine_lemma
+    lex = {"hated": "hate", "hate": "", "hat": "", "notes": "note", "note": "", "not": "", "boxes": "box", "box": ""}
+    rank = {"hate": 1500, "hat": 2000, "note": 700, "not": 30, "box": 1200}
+    assert refine_lemma("hated", "hate", "VBD", lex, rank) == "hate"
+    assert refine_lemma("notes", "note", "NNS", lex, rank) == "note"
+    assert refine_lemma("boxes", "box", "NNS", lex, rank) == "box"
+
+
+def test_spacy_and_dictionary_disagree_take_the_commoner():
+    from app.textproc import refine_lemma
+    lex = {"hated": "hate", "hate": "", "hat": ""}
+    assert refine_lemma("hated", "hat", "VBD", lex, {"hate": 1500, "hat": 2000}) == "hate"
