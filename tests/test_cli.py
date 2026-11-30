@@ -30,3 +30,28 @@ def test_status_and_import(tmp_path, monkeypatch, capsys):
     mfile.write_text("[]", encoding="utf-8")
     assert cli.main(["meanings", str(mfile)]) == 0
     assert not mfile.exists()
+
+
+def test_backup_and_missing_files(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("VOCAB_HOME", str(tmp_path))
+    from app.articles import ArticleStore
+    from app.db import connect
+    from app import workflow, vocab
+    conn = connect(tmp_path / "data" / "vocab.db")
+    vocab.create_entry(conn, "word", "alpha", "new")
+    store = ArticleStore(tmp_path / "reading")
+    slug = store.create("a.txt", b"Researchers mitigate risk.")
+    workflow.ingest(store, conn, slug)
+    workflow.submit_selection(store, conn, slug, ["mitigate"], [])
+    conn.close()
+
+    dest = tmp_path / "bk" / "sub" / "copy.db"
+    assert cli.main(["backup", str(dest)]) == 0
+    assert str(dest) in capsys.readouterr().out
+    c2 = connect(dest)
+    assert c2.execute("SELECT COUNT(*) FROM entries WHERE text='alpha'").fetchone()[0] == 1
+    c2.close()
+
+    assert cli.main(["import", slug]) == 1          # prep.json missing
+    assert cli.main(["ocr-done", slug]) == 1        # ocr.md missing
+    assert "ERROR" in capsys.readouterr().out

@@ -42,10 +42,12 @@ async function rate(r) {
   busy = true;
   try {
     await api(`/api/review/${cur.id}`, { method: 'POST', body: { rating: r } });
-    next();
+  } catch (e) {
+    console.error(e);
   } finally {
     busy = false;
   }
+  next();
 }
 
 document.addEventListener('keydown', (e) => {

@@ -50,9 +50,14 @@ def rate(conn, entry_id, rating, kind="review", now=None) -> dict:
 
 
 def due_entries(conn, limit=DAILY_REVIEW_LIMIT, now=None) -> list[dict]:
+    now = _now(now)
+    day_start = now.astimezone(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+    done = conn.execute("SELECT COUNT(*) FROM review_log WHERE kind='review' AND reviewed_at >= ?",
+                        (now_iso(day_start),)).fetchone()[0]
+    remaining = max(0, limit - done)
     return [dict(r) for r in conn.execute(
         "SELECT * FROM entries WHERE state='learning' AND due <= ? ORDER BY due, id LIMIT ?",
-        (now_iso(_now(now)), limit))]
+        (now_iso(now), remaining))]
 
 
 def apply_encounters(conn, entry_ids, clicked, now=None) -> int:

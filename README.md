@@ -18,7 +18,8 @@ python -m venv .venv
 5. 每天到「复习」页复习
 
 ## 备份
-复制 `data/vocab.db` 即可。
+`.venv/Scripts/python -m app.cli backup <路径>`（安全备份，服务运行时也可用）。
+只有在服务已停止时，才可以直接复制 `data/vocab.db`。
 
 ## 测试
 `.venv/Scripts/python -m pytest`

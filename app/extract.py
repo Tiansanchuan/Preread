@@ -1,5 +1,6 @@
 import re
 import shutil
+import unicodedata
 from pathlib import Path
 
 import pymupdf
@@ -16,6 +17,7 @@ _LAYOUT_KIND = {"picture": "figure", "table": "table", "formula": "formula",
 
 
 def _clean(s: str) -> str:
+    s = unicodedata.normalize("NFKC", s)
     s = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", s)
     s = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", s)
     s = re.sub(r"^\s*#+\s*", "", s)
@@ -86,9 +88,13 @@ def _docx(path: Path):
 
 
 def _pdf(path: Path, out_dir: Path):
+    with pymupdf.open(str(path)) as doc:
+        return _pdf_doc(doc, out_dir)
+
+
+def _pdf_doc(doc, out_dir: Path):
     import pymupdf4llm
 
-    doc = pymupdf.open(str(path))
     pages_dir = out_dir / "pages"
     pages_dir.mkdir(parents=True, exist_ok=True)
     chars = 0

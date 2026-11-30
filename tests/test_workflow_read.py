@@ -1,3 +1,5 @@
+import pytest
+
 from datetime import datetime, timedelta, timezone
 
 from app import review, vocab, workflow
@@ -65,3 +67,62 @@ def test_word_info_and_review_cards(store, conn, tmp_path):
     assert info["entry"]["id"] == cost and info["dict"] is None
     cards = workflow.review_cards(conn, Dictionary(tmp_path / "x.db"))
     assert cards[0]["display"] == "cost" and cards[0]["meaning"] == "成本"
+
+
+def _emoji_setup(store, conn):
+    slug = store.create("e.txt", "😀 We take into account the cost.".encode())
+    workflow.ingest(store, conn, slug)
+    return slug
+
+
+def _u16(text, s, e):
+    return text.encode("utf-16-le")[2 * s:2 * e].decode("utf-16-le")
+
+
+def test_read_view_utf16_offsets(store, conn):
+    slug = _emoji_setup(store, conn)
+    p = vocab.add_phrase(conn, ["take", "into", "account"], "new", "考虑")
+    review.start_learning(conn, p)
+    v = workflow.read_view(store, conn, slug)
+    text = v["paragraphs"][0]["text"]
+    toks = v["tokens"]["0"]
+    cost = next(t for t in toks if t["l"] == "cost")
+    assert _u16(text, cost["s"], cost["e"]) == "cost"
+    span = v["phrases"][0]
+    assert _u16(text, span["s"], span["e"]) == "take into account"
+    # on-disk tokens stay in code points
+    disk = store.read_json(slug, "tokens.json")["0"]
+    assert text[disk[-1]["s"]:disk[-1]["e"]] == "cost"
+
+
+def test_add_user_phrase_utf16(store, conn):
+    slug = _emoji_setup(store, conn)
+    v = workflow.read_view(store, conn, slug)
+    toks = v["tokens"]["0"]
+    take = next(t for t in toks if t["l"] == "take")
+    acc = next(t for t in toks if t["l"] == "account")
+    pid = workflow.add_user_phrase(store, conn, slug, 0, take["s"], acc["e"])
+    assert vocab.get_entry(conn, pid)["text"] == "take into account"
+
+
+def test_submit_selection_and_import_guards(store, conn):
+    slug = setup(store, conn)  # now in study stage
+    with pytest.raises(ValueError):
+        workflow.submit_selection(store, conn, slug, ["cost"], [])
+    fresh = store.create("b.txt", b"hello")
+    with pytest.raises(ValueError):
+        workflow.import_prep(store, conn, fresh)
+    store.write_json(slug, "study_state.json", {"phrase": {"0": {"status": "skipped"}}, "sense": {}})
+    workflow.import_prep(store, conn, slug)
+    assert store.read_json(slug, "study_state.json") == {"phrase": {}, "sense": {}}
+
+
+def test_mark_sense_twice_and_bad_action(store, conn):
+    slug = setup(store, conn)
+    a = workflow.mark_word(store, conn, slug, "novel", 1, "sense")
+    b = workflow.mark_word(store, conn, slug, "novel", 1, "sense")
+    assert a == b and len(store.read_json(slug, "local_senses.json")) == 1
+    n = conn.execute("SELECT COUNT(*) FROM entries").fetchone()[0]
+    with pytest.raises(ValueError):
+        workflow.mark_word(store, conn, slug, "brandnew", 1, "bogus")
+    assert conn.execute("SELECT COUNT(*) FROM entries").fetchone()[0] == n

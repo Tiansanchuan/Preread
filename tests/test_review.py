@@ -68,3 +68,20 @@ def test_apply_encounters(conn):
     assert n == 2
     kinds = conn.execute("SELECT entry_id, rating FROM review_log WHERE kind='encounter' ORDER BY entry_id").fetchall()
     assert [tuple(r) for r in kinds] == [(a, 3), (b, 2)]
+
+
+def test_daily_cap_counts_todays_reviews(conn):
+    ids = []
+    for w in ["a1", "a2", "a3"]:
+        i = vocab.create_entry(conn, "word", w, "new")
+        review.start_learning(conn, i, now=T0)
+        ids.append(i)
+    later = T0 + timedelta(days=5)
+    assert len(review.due_entries(conn, limit=2, now=later)) == 2
+    review.rate(conn, ids[0], review.GOOD, now=later)
+    # one review already done today -> only 1 left of the cap of 2
+    assert len(review.due_entries(conn, limit=2, now=later)) == 1
+    review.rate(conn, ids[1], review.GOOD, now=later)
+    assert review.due_entries(conn, limit=2, now=later) == []
+    # next day the cap resets
+    assert len(review.due_entries(conn, limit=2, now=later + timedelta(days=1))) >= 1

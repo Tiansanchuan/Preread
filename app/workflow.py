@@ -62,6 +62,8 @@ def candidates_view(store, conn, slug, dictionary) -> dict:
 
 
 def submit_selection(store, conn, slug, selected, proper_selected) -> None:
+    if store.meta(slug).get("stage") != "select":
+        raise ValueError("article is not in the selection stage")
     cands = store.read_json(slug, "candidates.json")
     sentences = store.read_json(slug, "sentences.json")
     source = store.meta(slug)["title"]
@@ -111,6 +113,9 @@ def write_prep_input(store, slug) -> Path:
 
 
 def import_prep(store, conn, slug) -> list[str]:
+    stage = store.meta(slug).get("stage")
+    if stage not in ("needs_prep", "study"):
+        raise ValueError(f"article is in stage {stage!r}; prep can only be imported after selection")
     raw = json.loads((store.path(slug) / "prep.json").read_text(encoding="utf-8"))
     selected = set(store.read_json(slug, "selection.json")["words"])
     n = len(store.read_json(slug, "sentences.json"))
@@ -121,7 +126,7 @@ def import_prep(store, conn, slug) -> list[str]:
         if row and (row["state"] == "new" or not row["meaning"]):
             vocab.update_meaning(conn, row["id"], w["meaning"], w["note"])
     store.write_json(slug, "prep_clean.json", clean)
-    if store.read_json(slug, "study_state.json") is None:
+    if stage == "study" or store.read_json(slug, "study_state.json") is None:
         store.write_json(slug, "study_state.json", {"phrase": {}, "sense": {}})
     store.set_stage(slug, "study")
     return warnings
@@ -278,15 +283,42 @@ def _sense_spans(store, conn, slug, tokens):
     return spans
 
 
+def _utf16_map(text):
+    """code-point index -> UTF-16 index, or None when text has no non-BMP char."""
+    if all(ord(c) < 0x10000 for c in text):
+        return None
+    m, n = [], 0
+    for c in text:
+        m.append(n)
+        n += 2 if ord(c) >= 0x10000 else 1
+    m.append(n)
+    return m
+
+
+def _to_utf16(doc, tokens, phrases, senses):
+    maps = {p["id"]: _utf16_map(p["text"]) for p in doc["paragraphs"]}
+    maps = {k: v for k, v in maps.items() if v}
+    if not maps:
+        return tokens, phrases, senses
+
+    def conv(item, pid):
+        m = maps.get(int(pid))
+        return {**item, "s": m[item["s"]], "e": m[item["e"]]} if m else item
+
+    tokens = {pid: [conv(t, pid) for t in toks] for pid, toks in tokens.items()}
+    return (tokens, [conv(x, x["para"]) for x in phrases], [conv(x, x["para"]) for x in senses])
+
+
 def read_view(store, conn, slug) -> dict:
     doc = store.read_json(slug, "doc.json")
     tokens = store.read_json(slug, "tokens.json")
     lemmas = {t["l"] for toks in tokens.values() for t in toks}
     states = {l: {"id": r["id"], "state": r["state"]} for l, r in vocab.word_rows(conn, lemmas).items()}
+    phrases, senses = _phrase_spans(conn, tokens), _sense_spans(store, conn, slug, tokens)
+    out_tokens, phrases, senses = _to_utf16(doc, tokens, phrases, senses)
     return {"title": store.meta(slug)["title"], "paragraphs": doc["paragraphs"],
-            "refs_start": doc["refs_start"], "tokens": tokens, "states": states,
-            "phrases": _phrase_spans(conn, tokens),
-            "senses": _sense_spans(store, conn, slug, tokens)}
+            "refs_start": doc["refs_start"], "tokens": out_tokens, "states": states,
+            "phrases": phrases, "senses": senses}
 
 
 def word_info(conn, dictionary, lemma) -> dict:
@@ -298,11 +330,16 @@ def word_info(conn, dictionary, lemma) -> dict:
 
 
 def mark_word(store, conn, slug, lemma, sentence_id, action) -> int:
+    if action not in ("unknown", "known", "ignored", "sense"):
+        raise ValueError(f"unknown action {action!r}")
     lemma = lemma.lower()
     sentences = store.read_json(slug, "sentences.json")
     sentence = _sentence_text(sentences, sentence_id)
     source = store.meta(slug)["title"]
     if action == "sense":
+        for ls in store.read_json(slug, "local_senses.json", []):
+            if ls["lemma"] == lemma and ls["sentence"] == sentence_id and vocab.get_entry(conn, ls["id"]):
+                return ls["id"]
         eid = vocab.add_sense(conn, lemma, "new")
         if sentence:
             vocab.add_occurrence(conn, eid, source, sentence)
@@ -326,6 +363,14 @@ def mark_word(store, conn, slug, lemma, sentence_id, action) -> int:
 
 
 def add_user_phrase(store, conn, slug, para, start, end) -> int:
+    """start/end are UTF-16 offsets (as sent by the browser)."""
+    doc = store.read_json(slug, "doc.json")
+    text = next((p["text"] for p in doc["paragraphs"] if p["id"] == para), "")
+    m = _utf16_map(text)
+    if m:
+        back = {u: i for i, u in enumerate(m)}
+        start = min((i for u, i in back.items() if u >= start), default=len(text))
+        end = max((i for u, i in back.items() if u <= end), default=0)
     toks = [t for t in store.read_json(slug, "tokens.json").get(str(para), [])
             if t["s"] >= start and t["e"] <= end]
     if len(toks) < 2:

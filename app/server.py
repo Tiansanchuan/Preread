@@ -94,7 +94,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             with db() as conn:
                 workflow.ingest(store, conn, slug)
         except Exception as e:  # parsing failures are reported to the user
-            store.delete(slug)
+            try:
+                store.delete(slug)
+            except OSError:
+                pass
             raise HTTPException(400, f"解析失败：{e}")
         return store.meta(slug)
 
@@ -106,7 +109,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.delete("/api/articles/{slug}")
     def delete_article(slug: str):
         need(slug)
-        store.delete(slug)
+        try:
+            store.delete(slug)
+        except OSError as e:
+            raise HTTPException(409, f"删除失败，文件可能被占用：{e}")
         return {"ok": True}
 
     @app.get("/api/articles/{slug}/file/{path:path}")
@@ -127,8 +133,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/api/articles/{slug}/selection")
     def selection(slug: str, body: SelectionIn):
         need(slug)
-        with db() as conn:
-            workflow.submit_selection(store, conn, slug, body.selected, body.proper_selected)
+        try:
+            with db() as conn:
+                workflow.submit_selection(store, conn, slug, body.selected, body.proper_selected)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
         return store.meta(slug)
 
     @app.get("/api/articles/{slug}/study")

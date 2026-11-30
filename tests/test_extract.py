@@ -79,3 +79,22 @@ def test_scanned_pdf_and_image(tmp_path):
     pix.save(img)
     ps, ocr = extract(img, tmp_path / "o2")
     assert ocr and (tmp_path / "o2" / "pages" / "page-1.png").exists()
+
+
+def test_clean_applies_nfkc():
+    from app.extract import _clean
+    assert _clean("𝑥") == "x"
+    assert _clean("ﬁnd") == "find"
+    ps = paragraphs_from_markdown("ﬁnd the 𝑥")
+    assert ps[0]["text"] == "find the x"
+
+
+def test_pdf_releases_file_handle(tmp_path):
+    doc = pymupdf.open()
+    doc.new_page().insert_text((72, 72), "Hello world. " * 10)
+    f = tmp_path / "h.pdf"
+    doc.save(f)
+    doc.close()
+    extract(f, tmp_path / "o")
+    f.unlink()  # fails on Windows if the handle is still open
+    assert not f.exists()

@@ -44,3 +44,14 @@ def test_list_skips_corrupt_meta(store):
     bad = store.create("b.txt", b"x")
     (store.path(bad) / "meta.json").write_text("{oops", encoding="utf-8")
     assert [m["slug"] for m in store.list()] == [slug]
+
+
+def test_delete_raises_on_failure(store, monkeypatch):
+    import shutil
+    slug = store.create("a.txt", b"x")
+
+    def boom(*a, **k):
+        raise PermissionError("busy")
+    monkeypatch.setattr(shutil, "rmtree", boom)
+    with pytest.raises(OSError):
+        store.delete(slug)

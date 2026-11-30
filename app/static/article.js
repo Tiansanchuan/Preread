@@ -124,7 +124,7 @@ async function renderRead() {
     }
     const refs = d.refs_start !== null && p.id >= d.refs_start;
     const node = el(p.kind === 'heading' ? 'h2' : 'p', { class: `para ${p.kind}${refs ? ' refs' : ''}`, 'data-para': p.id });
-    renderTokens(node, p, d.tokens[p.id] || [], d.states, phraseAt[p.id] || [], senseAt[p.id] || []);
+    renderTokens(node, p, refs ? [] : (d.tokens[p.id] || []), d.states, phraseAt[p.id] || [], senseAt[p.id] || []);
     if (p.page) node.append(el('button', { class: 'page-btn', onclick: () => showImage(`pages/page-${p.page}.png`) }, '原页'));
     main.append(node);
   }

@@ -1,5 +1,6 @@
 import argparse
 import json
+import sqlite3
 import sys
 from contextlib import closing
 from pathlib import Path
@@ -23,6 +24,7 @@ def main(argv=None) -> int:
     sub.add_parser("ocr-done", help="build candidates from reading/<slug>/ocr.md").add_argument("slug")
     sub.add_parser("import", help="validate and import reading/<slug>/prep.json").add_argument("slug")
     sub.add_parser("meanings", help="apply a meanings JSON list [{id, meaning, note}]").add_argument("file")
+    sub.add_parser("backup", help="safely copy vocab.db to <dest>").add_argument("dest")
     sv = sub.add_parser("serve", help="run the web app")
     sv.add_argument("--port", type=int, default=8765)
     args = p.parse_args(argv)
@@ -35,17 +37,29 @@ def main(argv=None) -> int:
         uvicorn.run(create_app(settings), host="127.0.0.1", port=args.port)
         return 0
 
+    if args.cmd == "backup":
+        dest = Path(args.dest)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        with closing(sqlite3.connect(settings.db_path)) as src, closing(sqlite3.connect(dest)) as dst:
+            src.backup(dst)
+        print(dest)
+        return 0
+
     store = ArticleStore(settings.reading_dir)
     with closing(connect(settings.db_path)) as conn:
         if args.cmd == "status":
             _print(workflow.status(store, conn))
         elif args.cmd == "ocr-done":
-            workflow.finish_ocr(store, conn, args.slug)
+            try:
+                workflow.finish_ocr(store, conn, args.slug)
+            except (OSError, ValueError) as e:
+                print(f"ERROR: {e}")
+                return 1
             print(f"ok: {args.slug} is ready for word selection in the web app")
         elif args.cmd == "import":
             try:
                 warnings = workflow.import_prep(store, conn, args.slug)
-            except (ValueError, json.JSONDecodeError) as e:
+            except (OSError, ValueError, json.JSONDecodeError) as e:
                 print(f"ERROR: {e}")
                 return 1
             print("ok" if not warnings else "ok with warnings:\n" + "\n".join(warnings))
