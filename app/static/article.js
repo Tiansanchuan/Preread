@@ -43,28 +43,23 @@ async function renderSelect() {
     counter.textContent = `已标 ${picked.size} 个`;
     main.querySelectorAll('.tok.cand').forEach((s) => s.classList.toggle('picked', picked.has(s.dataset.l)));
   };
-  const submit = async () => {
+  const submit = async (rest_known) => {
     const selected = [...picked].filter((l) => words.has(l));
     const proper_selected = [...picked].filter((l) => proper.has(l));
     const rest = words.size + proper.size - picked.size;
-    if (!confirm(`你标了 ${picked.size} 个生词。\n其余 ${rest} 个词会记为"会了"（人名、缩写等记为"忽略"），以后的文章里不会再问你。\n确定提交？`)) return;
-    await api(`/api/articles/${slug}/selection`, { method: 'POST', body: { selected, proper_selected } });
-    load();
-  };
-  const skip = async () => {
-    if (!confirm('跳过选词：在 Claude Code 运行 /prep 后，AI 会从这篇文章里挑出你可能不认识的词并写好讲解，你在预习页逐个选"不会 / 我会"。\n这一步什么都不记录。确定跳过？')) return;
-    await api(`/api/articles/${slug}/skip-selection`, { method: 'POST' });
+    const msg = rest_known
+      ? `标了 ${picked.size} 个生词，其余 ${rest} 个词记为"会了"（人名、缩写等记为"忽略"），以后不再出现。确定？`
+      : `只加入这 ${picked.size} 个生词，其余 ${rest} 个词不记录，下次遇到还会让你选。确定？`;
+    if (!confirm(msg)) return;
+    await api(`/api/articles/${slug}/selection`, { method: 'POST', body: { selected, proper_selected, rest_known } });
     load();
   };
   const buttons = () => [
-    el('button', { class: 'primary', onclick: submit }, '提交：我点的是生词，其余都会'),
-    el('button', { onclick: skip }, '跳过选词，让 AI 挑'),
+    el('button', { class: 'primary', onclick: () => submit(true), title: '没点的词都记为"会了"' }, '提交：其他词我都会'),
+    el('button', { onclick: () => submit(false), title: '没点的词不记录，下次还会出现' }, '只加入生词'),
   ];
   main.append(el('div', { class: 'select-bar' },
-    el('div', { class: 'select-help' },
-      el('div', {}, el('b', {}, '方式一：自己点。'), '在原文里点你不认识的词（同一个词的各种形式一起标红，再点取消），然后点"提交"。',
-        '没点的词都记为"会了"，词库会越来越准，以后的文章只会出现真正的新词。'),
-      el('div', {}, el('b', {}, '方式二：让 AI 挑。'), '懒得点或怕漏，就点"跳过"。AI 会挑出你可能不认识的词，你在预习页逐个选"不会 / 我会"。')),
+    el('span', {}, '点击你不认识的词（同一个词的所有形式会一起标出，再点取消）'),
     counter, ...buttons()));
   for (const p of d.paragraphs) {
     if (['figure', 'table', 'formula'].includes(p.kind)) { main.append(figureNode(p)); continue; }
@@ -90,7 +85,7 @@ async function renderSelect() {
 function renderWaiting(stage) {
   main.innerHTML = '';
   main.append(el('div', { class: 'card' },
-    el('p', {}, `请在 Claude Code 中运行 /prep（${stage === 'needs_ocr' ? '识别图片文字' : '生成生词讲解、短语和熟词僻义；如果你跳过了选词，AI 也会帮你挑出可能的生词'}）。`),
+    el('p', {}, `请在 Claude Code 中运行 /prep（${stage === 'needs_ocr' ? '识别图片文字' : '生成生词讲解、短语和熟词僻义'}）。`),
     el('button', { class: 'primary', onclick: load }, '完成了，刷新')));
 }
 
@@ -109,9 +104,7 @@ async function renderStudy() {
       for (const w of fresh) await api(`/api/entries/${w.id}/study`, { method: 'POST' });
       renderStudy();
     } }, `全部标为学过（${fresh.length}）`) : null));
-  main.append(el('h2', {}, d.auto ? `AI 挑出的可能生词（${d.words.length}）` : `生词（${d.words.length}）`));
-  if (d.auto) main.append(el('p', { class: 'hint' }, '逐个看讲解：不认识点"不会，加入学习"（进入复习），认识点"我会"（记为会了）。没选的词不会记录。'));
-  main.append(...d.words.map((w) => wordCard(w, showNote)));
+  main.append(el('h2', {}, `生词（${d.words.length}）`), ...d.words.map((w) => wordCard(w, showNote)));
   if (d.phrases.length) main.append(el('h2', {}, '短语候选'), ...d.phrases.map((p) => candCard('phrase', p, p.text, showNote)));
   if (d.senses.length) main.append(el('h2', {}, '熟词僻义候选'), ...d.senses.map((s) => candCard('sense', s, s.word, showNote)));
   main.append(el('p', {}, el('button', { class: 'primary', onclick: () => document.querySelector('[data-tab=read]').click() }, '去读原文 →')));
@@ -129,11 +122,6 @@ function exampleNode(text, marks) {
   return node;
 }
 
-async function suggest(lemma, know) {
-  await api(`/api/articles/${slug}/suggested/${encodeURIComponent(lemma)}`, { method: 'POST', body: { know } });
-  renderStudy();
-}
-
 function undoBtn(fn) {
   return el('button', { class: 'link', onclick: async () => { await fn(); renderStudy(); } }, '撤销');
 }
@@ -144,19 +132,13 @@ function wordCard(w, showNote) {
       el('b', { class: 'word' }, w.text),
       w.phonetic ? el('span', { class: 'phon' }, `/${w.phonetic}/`) : null,
       el('button', { onclick: () => speak(w.text) }, '🔊'),
-      w.state === 'learning' && !w.decision ? el('span', { class: 'badge st-learning' }, '✓ 已学，进入复习') : null),
+      w.state === 'learning' ? el('span', { class: 'badge st-learning' }, '✓ 已学，进入复习') : null),
     el('div', { class: 'meaning' }, w.meaning || '（暂无讲解）'),
     w.example ? exampleNode(w.example, w.marks) : null,
     w.example_zh ? el('div', { class: 'ex-zh' }, w.example_zh) : null,
     showNote && w.note ? el('div', { class: 'note' }, w.note) : null,
     w.dict ? el('div', { class: 'dict' }, '词典：' + w.dict) : null,
-    w.state === 'suggested' ? el('div', { class: 'actions' },
-      el('button', { class: 'primary', onclick: () => suggest(w.text, false) }, '不会，加入学习'),
-      el('button', { onclick: () => suggest(w.text, true) }, '我会'))
-      : w.decision ? el('div', { class: 'actions' },
-        el('span', { class: w.decision === 'unknown' ? 'badge st-learning' : 'badge' }, w.decision === 'unknown' ? '✓ 已加入复习' : '已标为会了'),
-        undoBtn(() => api(`/api/articles/${slug}/suggested/${encodeURIComponent(w.text)}/undo`, { method: 'POST' })))
-      : w.state === 'new' ? el('div', { class: 'actions' }, el('button', { class: 'primary', onclick: async () => {
+    w.state === 'new' ? el('div', { class: 'actions' }, el('button', { class: 'primary', onclick: async () => {
       await api(`/api/entries/${w.id}/study`, { method: 'POST' }); renderStudy();
     } }, '学过了'))
       : w.state === 'learning' ? el('div', { class: 'actions' },

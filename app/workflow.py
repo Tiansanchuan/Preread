@@ -88,17 +88,6 @@ def submit_selection(store, conn, slug, selected, proper_selected, rest_known=Tr
     store.set_stage(slug, "needs_prep")
 
 
-def skip_selection(store, conn, slug) -> None:
-    """Let the AI pick likely-unknown words: nothing is recorded now; the pool goes to /prep."""
-    if store.meta(slug).get("stage") != "select":
-        raise ValueError("article is not in the selection stage")
-    known = vocab.known_lemmas(conn)
-    pool = sorted(c["lemma"] for c in store.read_json(slug, "candidates.json")["words"]
-                  if c["lemma"] not in known)
-    store.write_json(slug, "selection.json", {"words": [], "auto": True, "pool": pool})
-    store.set_stage(slug, "needs_prep")
-
-
 # ---------- prep ----------
 
 def _body_sentences(store, slug):
@@ -110,19 +99,14 @@ def _body_sentences(store, slug):
 
 def write_prep_input(store, slug) -> Path:
     meta = store.meta(slug)
-    sel = store.read_json(slug, "selection.json")
-    auto = sel.get("auto", False)
-    selection = sel["pool"] if auto else sel["words"]
-    wanted = set(selection)
+    selection = store.read_json(slug, "selection.json")["words"]
     tokens = store.read_json(slug, "tokens.json")
     where = {}
     for toks in tokens.values():
         for t in toks:
-            if t["l"] in wanted:
+            if t["l"] in selection:
                 where.setdefault(t["l"], set()).add(t["n"])
-    head = ("## Candidate words - AUTO mode: choose the ones the learner likely does not know (lemma: sentence ids)"
-            if auto else "## Selected words (lemma: sentence ids)")
-    lines = [f"# {meta['title']}", "", head]
+    lines = [f"# {meta['title']}", "", "## Selected words (lemma: sentence ids)"]
     lines += [f"- {l}: {', '.join(map(str, sorted(where.get(l, set()))[:3]))}" for l in selection]
     lines += ["", "## Sentences"]
     lines += [f"[{s['id']}] {s['text']}" for s in _body_sentences(store, slug)]
@@ -140,12 +124,10 @@ def import_prep(store, conn, slug) -> list[str]:
     if stage not in ("needs_prep", "study"):
         raise ValueError(f"article is in stage {stage!r}; prep can only be imported after selection")
     raw = json.loads((store.path(slug) / "prep.json").read_text(encoding="utf-8"))
-    sel = store.read_json(slug, "selection.json")
-    auto = sel.get("auto", False)
-    selected = set(sel["pool"] if auto else sel["words"])
+    selected = set(store.read_json(slug, "selection.json")["words"])
     sentences = store.read_json(slug, "sentences.json")
     source = store.meta(slug)["title"]
-    clean, warnings = prep_import.validate(raw, selected, len(sentences), require_all=not auto)
+    clean, warnings = prep_import.validate(raw, selected, len(sentences))
     rows = vocab.word_rows(conn, clean["words"].keys())
     for lemma, w in clean["words"].items():
         row = rows.get(lemma)
@@ -192,27 +174,23 @@ def study_view(store, conn, slug, dictionary) -> dict:
     paras = {p["id"]: p for p in store.read_json(slug, "doc.json")["paragraphs"]}
     tokens = store.read_json(slug, "tokens.json")
     state = store.read_json(slug, "study_state.json", {"phrase": {}, "sense": {}})
-    sel = store.read_json(slug, "selection.json")
-    auto = sel.get("auto", False)
-    selection = list(clean["words"]) if auto else sel["words"]
+    selection = store.read_json(slug, "selection.json")["words"]
     counts = {c["lemma"]: c["count"] for g in store.read_json(slug, "candidates.json").values() for c in g}
     rows = vocab.word_rows(conn, selection)
     info = dictionary.lookup_many(selection)
     words = []
     for lemma in sorted(selection, key=lambda l: -counts.get(l, 0)):
         e = rows.get(lemma)
-        if not e and not auto:
-            continue
         if not e:
-            e = {"id": None, "state": "suggested", "meaning": "", "note": ""}
+            continue
         w = clean["words"].get(lemma, {})
         example = _sentence_text(sentences, w.get("sentence"))
         marks = _marks(paras, tokens, sentences, w.get("sentence"), {lemma})
-        if not example and e["id"]:
+        if not example:
             occ = vocab.latest_sentence(conn, e["id"])
             example = occ["sentence"] if occ else ""
         example_zh = w.get("sentence_zh", "")
-        if not example_zh and e["id"]:
+        if not example_zh:
             occ = vocab.latest_sentence(conn, e["id"])
             example_zh = occ["translation"] if occ and occ["sentence"] == example else ""
         d = info.get(lemma) or {}
@@ -231,58 +209,7 @@ def study_view(store, conn, slug, dictionary) -> dict:
                         "status": st["status"] if st else None})
         return out
 
-    decided = state.get("word", {})
-    for w in words:
-        if w["text"] in decided:
-            w["decision"] = decided[w["text"]]["status"]
-    return {"auto": auto, "words": words, "phrases": items("phrase"), "senses": items("sense")}
-
-
-def decide_suggested(store, conn, slug, lemma, know) -> int:
-    """AUTO mode: the learner answers an AI-suggested word with know=True or False."""
-    clean = store.read_json(slug, "prep_clean.json")
-    if lemma not in clean["words"]:
-        raise ValueError(f"not a suggested word: {lemma}")
-    w = clean["words"][lemma]
-    sentences = store.read_json(slug, "sentences.json")
-    source = store.meta(slug)["title"]
-    forms = next((c["forms"] for c in store.read_json(slug, "candidates.json")["words"]
-                  if c["lemma"] == lemma), [])
-    with store.lock:
-        state = store.read_json(slug, "study_state.json", {"phrase": {}, "sense": {}})
-        decided = state.setdefault("word", {})
-        if lemma in decided:
-            return decided[lemma]["id"]
-        created = vocab.find(conn, "word", lemma) is None
-        sentence = _sentence_text(sentences, w["sentence"])
-        vocab.insert_words(conn, [{"lemma": lemma, "forms": forms, "state": "known" if know else "new",
-                                   "sentence": ""}], source)
-        eid = vocab.find(conn, "word", lemma)["id"]
-        if not know:
-            vocab.update_meaning(conn, eid, w["meaning"], w["note"])
-            if sentence:
-                vocab.set_sentence_translation(conn, eid, source, sentence, w.get("sentence_zh", ""))
-            if vocab.get_entry(conn, eid)["state"] in ("known", "ignored"):
-                vocab.set_state(conn, eid, "new")
-            review.start_learning(conn, eid)
-        decided[lemma] = {"status": "known" if know else "unknown", "id": eid, "created": created}
-        store.write_json(slug, "study_state.json", state)
-        return eid
-
-
-def undo_suggested(store, conn, slug, lemma) -> None:
-    with store.lock:
-        state = store.read_json(slug, "study_state.json", {"phrase": {}, "sense": {}})
-        st = state.get("word", {}).pop(lemma, None)
-        if st and st.get("id"):
-            if st.get("created", True):
-                vocab.delete_entry(conn, st["id"])
-            elif st["status"] == "unknown":
-                try:
-                    review.undo_study(conn, st["id"])
-                except ValueError:
-                    pass
-        store.write_json(slug, "study_state.json", state)
+    return {"words": words, "phrases": items("phrase"), "senses": items("sense")}
 
 
 def _remember_local_sense(store, slug, entry_id, lemma, sentence):
@@ -382,7 +309,6 @@ def status(store, conn) -> dict:
             item["write_to"] = str(d / "ocr.md")
         elif m["stage"] == "needs_prep":
             item["todo"] = "prep"
-            item["auto"] = bool((store.read_json(slug, "selection.json") or {}).get("auto"))
             item["input"] = str(write_prep_input(store, slug))
             item["write_to"] = str(d / "prep.json")
         arts.append(item)

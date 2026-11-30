@@ -20,7 +20,7 @@ You are the AI step of the English vocabulary app in this repository. The learne
      "senses": [{"word": "novel", "meaning": "新颖的", "note": "熟义'小说'，此处作形容词", "sentence": 5, "sentence_zh": "第 5 句的中文翻译"}]
    }
    ```
-   - `words`: exactly one key per selected lemma listed in the input. **AUTO mode** (the input header says "AUTO mode", the learner skipped selection): the list is every word not yet in the learner's vocabulary; include only the ones an IELTS 6.5 learner living in the US is reasonably likely NOT to know (academic, technical, formal, idiomatic or rare words, and common words used in a rare way). Skip everyday words. When in doubt, include it — the learner confirms each one with 不会/我会. `sentence` = id of the sentence that best shows the meaning; `sentence_zh` = a natural, faithful Chinese translation of that whole sentence (always fill it for words, phrases and senses).
+   - `words`: exactly one key per selected lemma listed in the input. `sentence` = id of the sentence that best shows the meaning; `sentence_zh` = a natural, faithful Chinese translation of that whole sentence (always fill it for words, phrases and senses).
    - `phrases`: only multi-word units whose meaning is NOT obvious from the individual words, so a learner who knows each word could still misread them:
      - `phrasal_verb`: verb + particle with a non-literal meaning (figure out, roll out, bail on, come up with);
      - `idiom`: idioms and figurative expressions (on the fly, under the hood, a moving target);

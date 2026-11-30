@@ -22,10 +22,6 @@ class SelectionIn(BaseModel):
     rest_known: bool = True
 
 
-class KnowIn(BaseModel):
-    know: bool
-
-
 class DecideIn(BaseModel):
     add: bool
 
@@ -144,32 +140,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except ValueError as e:
             raise HTTPException(400, str(e))
         return store.meta(slug)
-
-    @app.post("/api/articles/{slug}/skip-selection")
-    def skip_selection(slug: str):
-        need(slug)
-        try:
-            with db() as conn:
-                workflow.skip_selection(store, conn, slug)
-        except ValueError as e:
-            raise HTTPException(400, str(e))
-        return store.meta(slug)
-
-    @app.post("/api/articles/{slug}/suggested/{lemma}")
-    def suggested(slug: str, lemma: str, body: KnowIn):
-        need(slug)
-        try:
-            with db() as conn:
-                return {"id": workflow.decide_suggested(store, conn, slug, lemma, body.know)}
-        except ValueError as e:
-            raise HTTPException(400, str(e))
-
-    @app.post("/api/articles/{slug}/suggested/{lemma}/undo")
-    def suggested_undo(slug: str, lemma: str):
-        need(slug)
-        with db() as conn:
-            workflow.undo_suggested(store, conn, slug, lemma)
-        return {"ok": True}
 
     @app.get("/api/articles/{slug}/study")
     def study(slug: str):

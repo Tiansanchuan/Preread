@@ -5,7 +5,7 @@ def _s(v) -> str:
     return str(v or "").strip()
 
 
-def validate(prep, selected, n_sentences, require_all=True):
+def validate(prep, selected, n_sentences):
     if not isinstance(prep, dict):
         raise ValueError("prep.json must be a JSON object")
     words = prep.get("words")
@@ -30,9 +30,8 @@ def validate(prep, selected, n_sentences, require_all=True):
         out["words"][key] = {"meaning": _s(w["meaning"]), "note": _s(w.get("note")),
                              "sentence": sent(w.get("sentence")),
                              "sentence_zh": _s(w.get("sentence_zh"))}
-    if require_all:
-        for lemma in sorted(set(selected) - out["words"].keys()):
-            warnings.append(f"selected word has no explanation: {lemma}")
+    for lemma in sorted(set(selected) - out["words"].keys()):
+        warnings.append(f"selected word has no explanation: {lemma}")
 
     for i, ph in enumerate(prep.get("phrases") or []):
         if not isinstance(ph, dict):
