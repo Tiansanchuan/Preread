@@ -11,7 +11,7 @@ def prepared(store, conn, rest_known=True):
     slug = store.create("a.txt", TEXT.encode())
     workflow.ingest(store, conn, slug)
     workflow.submit_selection(store, conn, slug, ["cost"], [], rest_known=rest_known)
-    prep = {"words": {"cost": {"meaning": "成本", "sentence": 1}},
+    prep = {"words": {"cost": {"meaning": "成本", "sentence": 1, "sentence_zh": "成本是新的。"}},
             "phrases": [{"text": "take into account", "words": ["take", "into", "account"],
                          "kind": "idiom", "meaning": "考虑", "sentence": 0}],
             "senses": [{"word": "novel", "meaning": "新颖的", "sentence": 1}]}
@@ -63,3 +63,22 @@ def test_undo_candidates(store, conn, tmp_path):
     workflow.decide_candidate(store, conn, slug, "phrase", 0, False)
     workflow.undo_candidate(store, conn, slug, "phrase", 0)
     assert workflow.study_view(store, conn, slug, Dictionary(tmp_path / "none.db"))["phrases"][0]["status"] is None
+
+
+def test_sentence_translation_flows_to_study_and_review(store, conn, tmp_path):
+    from datetime import datetime, timezone
+    from app.dictionary import Dictionary
+    slug = prepared(store, conn)
+    view = workflow.study_view(store, conn, slug, Dictionary(tmp_path / "none.db"))
+    assert view["words"][0]["example_zh"] == "成本是新的。"
+    cost = vocab.find(conn, "word", "cost")["id"]
+    review.start_learning(conn, cost, now=datetime(2026, 1, 1, tzinfo=timezone.utc))
+    card = workflow.review_cards(conn, Dictionary(tmp_path / "none.db"))[0]
+    assert card["example"] == "The cost is novel." and card["example_zh"] == "成本是新的。"
+
+
+def test_apply_meanings_with_sentence_translation(store, conn):
+    slug = prepared(store, conn)
+    eid = workflow.mark_word(store, conn, slug, "novel", 1, "unknown")
+    workflow.apply_meanings(conn, [{"id": eid, "meaning": "新颖的", "sentence_zh": "成本是新的。"}])
+    assert vocab.latest_sentence(conn, eid)["translation"] == "成本是新的。"

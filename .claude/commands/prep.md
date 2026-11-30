@@ -15,12 +15,12 @@ You are the AI step of the English vocabulary app in this repository. The learne
 3. For each article with `"todo": "prep"`: read the file `input`, then write `write_to` as JSON:
    ```json
    {
-     "words": {"<lemma>": {"meaning": "本文语境下的中文意思（≤30字）", "note": "词根词缀/记忆提示/用法（≤40字，可为空）", "sentence": 12}},
-     "phrases": [{"text": "take into account", "words": ["take", "into", "account"], "kind": "phrasal_verb|idiom|slang|expression", "meaning": "...", "note": "...", "sentence": 30}],
-     "senses": [{"word": "novel", "meaning": "新颖的", "note": "熟义'小说'，此处作形容词", "sentence": 5}]
+     "words": {"<lemma>": {"meaning": "本文语境下的中文意思（≤30字）", "note": "词根词缀/记忆提示/用法（≤40字，可为空）", "sentence": 12, "sentence_zh": "第 12 句的自然中文翻译"}},
+     "phrases": [{"text": "take into account", "words": ["take", "into", "account"], "kind": "phrasal_verb|idiom|slang|expression", "meaning": "...", "note": "...", "sentence": 30, "sentence_zh": "第 30 句的中文翻译"}],
+     "senses": [{"word": "novel", "meaning": "新颖的", "note": "熟义'小说'，此处作形容词", "sentence": 5, "sentence_zh": "第 5 句的中文翻译"}]
    }
    ```
-   - `words`: exactly one key per selected lemma listed in the input. `sentence` = id of the sentence that best shows the meaning.
+   - `words`: exactly one key per selected lemma listed in the input. `sentence` = id of the sentence that best shows the meaning; `sentence_zh` = a natural, faithful Chinese translation of that whole sentence (always fill it for words, phrases and senses).
    - `phrases`: only multi-word units whose meaning is NOT obvious from the individual words, so a learner who knows each word could still misread them:
      - `phrasal_verb`: verb + particle with a non-literal meaning (figure out, roll out, bail on, come up with);
      - `idiom`: idioms and figurative expressions (on the fly, under the hood, a moving target);
@@ -30,6 +30,6 @@ You are the AI step of the English vocabulary app in this repository. The learne
    - `senses`: common words used here in a less common sense. Only genuinely uncommon senses.
    Then run `.venv/Scripts/python -m app.cli import <slug>`. If it prints `ERROR`, fix the JSON and rerun. Mention any warnings in your summary.
 
-4. Run `status` again. If `missing_meanings` is non-empty, write `data/meanings.json` as `[{"id": <id>, "meaning": "...", "note": "..."}]` using each item's `sentence` for context, then run `.venv/Scripts/python -m app.cli meanings data/meanings.json`.
+4. Run `status` again. If `missing_meanings` is non-empty, write `data/meanings.json` as `[{"id": <id>, "meaning": "...", "note": "...", "sentence_zh": "该条 sentence 的中文翻译"}]` using each item's `sentence` for context, then run `.venv/Scripts/python -m app.cli meanings data/meanings.json`.
 
 5. Reply with a short Chinese summary: which articles were processed, how many words/phrases/senses, and any warnings.

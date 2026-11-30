@@ -9,7 +9,7 @@ def test_insert_words_and_known(conn):
     assert vocab.known_lemmas(conn) == {"run", "mitigate"}
     m = vocab.find(conn, "word", "mitigate")
     assert m["state"] == "new"
-    assert vocab.latest_sentence(conn, m["id"]) == {"sentence": "It mitigates risk.", "source": "Paper A"}
+    assert vocab.latest_sentence(conn, m["id"]) == {"sentence": "It mitigates risk.", "source": "Paper A", "translation": ""}
     r = vocab.find(conn, "word", "run")
     assert vocab.latest_sentence(conn, r["id"]) is None
     forms = {x[0] for x in conn.execute("SELECT form FROM forms WHERE entry_id=?", (r["id"],))}

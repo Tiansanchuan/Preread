@@ -115,21 +115,31 @@ def write_prep_input(store, slug) -> Path:
     return path
 
 
+def _candidate_keys(clean):
+    return ([p["text"] for p in clean.get("phrases", [])], [s["word"] for s in clean.get("senses", [])])
+
+
 def import_prep(store, conn, slug) -> list[str]:
     stage = store.meta(slug).get("stage")
     if stage not in ("needs_prep", "study"):
         raise ValueError(f"article is in stage {stage!r}; prep can only be imported after selection")
     raw = json.loads((store.path(slug) / "prep.json").read_text(encoding="utf-8"))
     selected = set(store.read_json(slug, "selection.json")["words"])
-    n = len(store.read_json(slug, "sentences.json"))
-    clean, warnings = prep_import.validate(raw, selected, n)
+    sentences = store.read_json(slug, "sentences.json")
+    source = store.meta(slug)["title"]
+    clean, warnings = prep_import.validate(raw, selected, len(sentences))
     rows = vocab.word_rows(conn, clean["words"].keys())
     for lemma, w in clean["words"].items():
         row = rows.get(lemma)
         if row and (row["state"] == "new" or not row["meaning"]):
             vocab.update_meaning(conn, row["id"], w["meaning"], w["note"])
+        sentence = _sentence_text(sentences, w["sentence"])
+        if row and sentence and w["sentence_zh"]:
+            vocab.set_sentence_translation(conn, row["id"], source, sentence, w["sentence_zh"])
+    old = store.read_json(slug, "prep_clean.json")
+    same_candidates = old is not None and _candidate_keys(old) == _candidate_keys(clean)
     store.write_json(slug, "prep_clean.json", clean)
-    if stage == "study" or store.read_json(slug, "study_state.json") is None:
+    if (stage == "study" and not same_candidates) or store.read_json(slug, "study_state.json") is None:
         store.write_json(slug, "study_state.json", {"phrase": {}, "sense": {}})
     store.set_stage(slug, "study")
     return warnings
@@ -179,8 +189,12 @@ def study_view(store, conn, slug, dictionary) -> dict:
         if not example:
             occ = vocab.latest_sentence(conn, e["id"])
             example = occ["sentence"] if occ else ""
+        example_zh = w.get("sentence_zh", "")
+        if not example_zh:
+            occ = vocab.latest_sentence(conn, e["id"])
+            example_zh = occ["translation"] if occ and occ["sentence"] == example else ""
         d = info.get(lemma) or {}
-        words.append({"id": e["id"], "text": lemma, "state": e["state"],
+        words.append({"example_zh": example_zh, "id": e["id"], "text": lemma, "state": e["state"],
                       "meaning": e["meaning"] or w.get("meaning", ""),
                       "note": e["note"] or w.get("note", ""), "example": example, "marks": marks,
                       "phonetic": d.get("phonetic", ""), "dict": _short(d.get("translation", ""))})
@@ -229,7 +243,7 @@ def _decide_locked(store, conn, slug, kind, index, add, item):
             _remember_local_sense(store, slug, eid, item["word"], item["sentence"])
         sentence = _sentence_text(store.read_json(slug, "sentences.json"), item["sentence"])
         if sentence:
-            vocab.add_occurrence(conn, eid, store.meta(slug)["title"], sentence)
+            vocab.add_occurrence(conn, eid, store.meta(slug)["title"], sentence, item.get("sentence_zh", ""))
         review.start_learning(conn, eid)
         state[kind][str(index)] = {"status": "added", "id": eid, "created": created}
     else:
@@ -271,6 +285,10 @@ def apply_meanings(conn, items):
             warnings.append(f"skipped: {it}")
             continue
         vocab.update_meaning(conn, e["id"], meaning, str(it.get("note") or "").strip())
+        zh = str(it.get("sentence_zh") or "").strip()
+        occ = vocab.latest_sentence(conn, e["id"])
+        if zh and occ:
+            vocab.set_sentence_translation(conn, e["id"], occ["source"], occ["sentence"], zh)
         n += 1
     return n, warnings
 
@@ -463,6 +481,7 @@ def review_cards(conn, dictionary, now=None) -> list[dict]:
         d = (dictionary.lookup(word) if e["type"] != "phrase" else None) or {}
         out.append({"id": e["id"], "type": e["type"], "display": word, "speak": word,
                     "meaning": e["meaning"], "note": e["note"],
-                    "example": occ.get("sentence", ""), "source": occ.get("source", ""),
+                    "example": occ.get("sentence", ""), "example_zh": occ.get("translation", ""),
+                    "source": occ.get("source", ""),
                     "phonetic": d.get("phonetic", ""), "dict": _short(d.get("translation", ""))})
     return out

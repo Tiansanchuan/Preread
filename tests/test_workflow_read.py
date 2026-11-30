@@ -112,8 +112,14 @@ def test_submit_selection_and_import_guards(store, conn):
     fresh = store.create("b.txt", b"hello")
     with pytest.raises(ValueError):
         workflow.import_prep(store, conn, fresh)
-    store.write_json(slug, "study_state.json", {"phrase": {"0": {"status": "skipped"}}, "sense": {}})
-    workflow.import_prep(store, conn, slug)
+    kept = {"phrase": {"0": {"status": "skipped"}}, "sense": {}}
+    store.write_json(slug, "study_state.json", kept)
+    workflow.import_prep(store, conn, slug)  # same candidates -> decisions kept
+    assert store.read_json(slug, "study_state.json") == kept
+    (store.path(slug) / "prep.json").write_text(
+        '{"words": {"cost": {"meaning": "成本"}}, "phrases": [{"text": "a b", "words": ["a", "b"], "meaning": "x"}]}',
+        encoding="utf-8")
+    workflow.import_prep(store, conn, slug)  # candidates changed -> reset
     assert store.read_json(slug, "study_state.json") == {"phrase": {}, "sense": {}}
 
 

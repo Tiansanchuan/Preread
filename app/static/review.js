@@ -30,6 +30,7 @@ function reveal(card, show) {
   card.append(
     cur.phonetic ? el('div', { class: 'phon' }, `/${cur.phonetic}/`) : null,
     el('div', { class: 'meaning' }, cur.meaning || '（暂无讲解）'),
+    cur.example_zh ? el('div', { class: 'ex-zh' }, '句意：' + cur.example_zh) : null,
     cur.note ? el('div', { class: 'note' }, cur.note) : null,
     cur.dict ? el('div', { class: 'dict' }, '词典：' + cur.dict) : null,
     el('div', { class: 'actions' },

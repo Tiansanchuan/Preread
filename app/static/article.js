@@ -135,6 +135,7 @@ function wordCard(w, showNote) {
       w.state === 'learning' ? el('span', { class: 'badge st-learning' }, '✓ 已学，进入复习') : null),
     el('div', { class: 'meaning' }, w.meaning || '（暂无讲解）'),
     w.example ? exampleNode(w.example, w.marks) : null,
+    w.example_zh ? el('div', { class: 'ex-zh' }, w.example_zh) : null,
     showNote && w.note ? el('div', { class: 'note' }, w.note) : null,
     w.dict ? el('div', { class: 'dict' }, '词典：' + w.dict) : null,
     w.state === 'new' ? el('div', { class: 'actions' }, el('button', { class: 'primary', onclick: async () => {
@@ -156,6 +157,7 @@ function candCard(kind, c, title, showNote) {
       el('button', { onclick: () => speak(title) }, '🔊')),
     el('div', { class: 'meaning' }, c.meaning),
     c.example ? exampleNode(c.example, c.marks) : null,
+    c.sentence_zh ? el('div', { class: 'ex-zh' }, c.sentence_zh) : null,
     showNote && c.note ? el('div', { class: 'note' }, c.note) : null,
     c.status ? el('div', { class: 'actions' },
       el('span', { class: c.status === 'added' ? 'badge st-learning' : 'badge' }, c.status === 'added' ? '✓ 已加入复习' : '已跳过'),

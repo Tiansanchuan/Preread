@@ -28,7 +28,8 @@ def validate(prep, selected, n_sentences):
             warnings.append(f"word missing meaning: {lemma}")
             continue
         out["words"][key] = {"meaning": _s(w["meaning"]), "note": _s(w.get("note")),
-                             "sentence": sent(w.get("sentence"))}
+                             "sentence": sent(w.get("sentence")),
+                             "sentence_zh": _s(w.get("sentence_zh"))}
     for lemma in sorted(set(selected) - out["words"].keys()):
         warnings.append(f"selected word has no explanation: {lemma}")
 
@@ -45,12 +46,14 @@ def validate(prep, selected, n_sentences):
         kind = ph.get("kind") if ph.get("kind") in KINDS else "expression"
         out["phrases"].append({"text": " ".join(lemmas), "words": lemmas, "kind": kind,
                                "meaning": meaning, "note": _s(ph.get("note")),
-                               "sentence": sent(ph.get("sentence"))})
+                               "sentence": sent(ph.get("sentence")),
+                               "sentence_zh": _s(ph.get("sentence_zh"))})
 
     for i, se in enumerate(prep.get("senses") or []):
         if not isinstance(se, dict) or not _s(se.get("word")) or not _s(se.get("meaning")):
             warnings.append(f"senses[{i}] needs word and meaning")
             continue
         out["senses"].append({"word": _s(se["word"]).lower(), "meaning": _s(se["meaning"]),
-                              "note": _s(se.get("note")), "sentence": sent(se.get("sentence"))})
+                              "note": _s(se.get("note")), "sentence": sent(se.get("sentence")),
+                              "sentence_zh": _s(se.get("sentence_zh"))})
     return out, warnings

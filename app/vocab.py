@@ -78,14 +78,25 @@ def update_meaning(conn, entry_id, meaning, note="") -> None:
                      (meaning, note, now_iso(), entry_id))
 
 
-def add_occurrence(conn, entry_id, source, sentence) -> None:
+def add_occurrence(conn, entry_id, source, sentence, translation="") -> None:
     with conn:
-        conn.execute("INSERT INTO occurrences(entry_id,source,sentence,created_at) VALUES (?,?,?,?)",
-                     (entry_id, source, sentence, now_iso()))
+        conn.execute("INSERT INTO occurrences(entry_id,source,sentence,created_at,translation) VALUES (?,?,?,?,?)",
+                     (entry_id, source, sentence, now_iso(), translation))
+
+
+def set_sentence_translation(conn, entry_id, source, sentence, translation) -> None:
+    """Attach a translation to the entry's occurrence of `sentence` (adding the occurrence if missing)."""
+    r = conn.execute("SELECT id FROM occurrences WHERE entry_id=? AND sentence=? ORDER BY id DESC LIMIT 1",
+                     (entry_id, sentence)).fetchone()
+    if r is None:
+        add_occurrence(conn, entry_id, source, sentence, translation)
+        return
+    with conn:
+        conn.execute("UPDATE occurrences SET translation=? WHERE id=?", (translation, r[0]))
 
 
 def latest_sentence(conn, entry_id):
-    r = conn.execute("SELECT sentence, source FROM occurrences WHERE entry_id=? ORDER BY id DESC LIMIT 1",
+    r = conn.execute("SELECT sentence, source, translation FROM occurrences WHERE entry_id=? ORDER BY id DESC LIMIT 1",
                      (entry_id,)).fetchone()
     return dict(r) if r else None
 

@@ -27,7 +27,8 @@ CREATE TABLE IF NOT EXISTS entry_words (
 CREATE INDEX IF NOT EXISTS ix_entry_words_word ON entry_words(word_id);
 CREATE TABLE IF NOT EXISTS occurrences (
   id INTEGER PRIMARY KEY, entry_id INTEGER NOT NULL, source TEXT NOT NULL,
-  sentence TEXT NOT NULL, created_at TEXT NOT NULL
+  sentence TEXT NOT NULL, created_at TEXT NOT NULL,
+  translation TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS ix_occ_entry ON occurrences(entry_id);
 CREATE TABLE IF NOT EXISTS review_log (
@@ -49,4 +50,12 @@ def connect(path) -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.executescript(SCHEMA)
+    _migrate(conn)
     return conn
+
+
+def _migrate(conn) -> None:
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(occurrences)")}
+    if "translation" not in cols:
+        with conn:
+            conn.execute("ALTER TABLE occurrences ADD COLUMN translation TEXT NOT NULL DEFAULT ''")
