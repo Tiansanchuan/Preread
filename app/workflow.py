@@ -1,0 +1,237 @@
+import json
+import re
+from pathlib import Path
+
+from . import extract as ex
+from . import prep_import, review, textproc, vocab
+from .config import PAPER_IGNORE
+
+
+# ---------- ingest ----------
+
+def ingest(store, conn, slug) -> str:
+    meta = store.meta(slug)
+    d = store.path(slug)
+    paragraphs, needs_ocr = ex.extract(d / meta["source_file"], d)
+    if needs_ocr:
+        store.set_stage(slug, "needs_ocr")
+        return "needs_ocr"
+    process_paragraphs(store, conn, slug, paragraphs)
+    return "select"
+
+
+def process_paragraphs(store, conn, slug, paragraphs) -> None:
+    refs = ex.find_references_start(paragraphs)
+    sentences, tokens = textproc.analyze(paragraphs)
+    store.write_json(slug, "doc.json", {"paragraphs": paragraphs, "refs_start": refs})
+    store.write_json(slug, "sentences.json", sentences)
+    store.write_json(slug, "tokens.json", tokens)
+    cands = textproc.build_candidates(paragraphs, tokens, sentences,
+                                      vocab.known_lemmas(conn), PAPER_IGNORE, refs)
+    store.write_json(slug, "candidates.json", cands)
+    store.set_stage(slug, "select")
+
+
+def finish_ocr(store, conn, slug) -> None:
+    md = (store.path(slug) / "ocr.md").read_text(encoding="utf-8")
+    process_paragraphs(store, conn, slug, ex.paragraphs_from_markdown(md))
+
+
+# ---------- selection ----------
+
+def _short(translation: str) -> str:
+    return "；".join(l.strip() for l in translation.split("\n")[:2] if l.strip())
+
+
+def candidates_view(store, conn, slug, dictionary) -> dict:
+    cands = store.read_json(slug, "candidates.json")
+    sentences = store.read_json(slug, "sentences.json")
+    known = vocab.known_lemmas(conn)
+    info = dictionary.lookup_many([c["lemma"] for g in cands.values() for c in g])
+
+    def enrich(c):
+        d = info.get(c["lemma"]) or {}
+        return {**c, "translation": _short(d.get("translation", "")), "tags": d.get("tags", []),
+                "rank": d.get("rank", 0), "example": sentences[c["sentence"]]["text"]}
+
+    def group(name):
+        items = [enrich(c) for c in cands[name] if c["lemma"] not in known]
+        return sorted(items, key=lambda c: -(c["rank"] or 10 ** 6))
+
+    return {"words": group("words"), "proper": group("proper")}
+
+
+def submit_selection(store, conn, slug, selected, proper_selected) -> None:
+    cands = store.read_json(slug, "candidates.json")
+    sentences = store.read_json(slug, "sentences.json")
+    source = store.meta(slug)["title"]
+    sel = {s.lower() for s in selected}
+    psel = {s.lower() for s in proper_selected}
+    items, chosen = [], []
+    for group, picked, default in (("words", sel, "known"), ("proper", psel, "ignored")):
+        for c in cands[group]:
+            state = "new" if c["lemma"] in picked else default
+            if state == "new":
+                chosen.append(c["lemma"])
+            items.append({"lemma": c["lemma"], "forms": c["forms"], "state": state,
+                          "sentence": sentences[c["sentence"]]["text"]})
+    vocab.insert_words(conn, items, source)
+    for lemma, row in vocab.word_rows(conn, chosen).items():
+        if row["state"] in ("known", "ignored"):
+            vocab.set_state(conn, row["id"], "new")
+    store.write_json(slug, "selection.json", {"words": sorted(chosen)})
+    store.set_stage(slug, "needs_prep")
+
+
+# ---------- prep ----------
+
+def _body_sentences(store, slug):
+    doc = store.read_json(slug, "doc.json")
+    refs = doc["refs_start"]
+    sentences = store.read_json(slug, "sentences.json")
+    return [s for s in sentences if refs is None or s["para"] < refs]
+
+
+def write_prep_input(store, slug) -> Path:
+    meta = store.meta(slug)
+    selection = store.read_json(slug, "selection.json")["words"]
+    tokens = store.read_json(slug, "tokens.json")
+    where = {}
+    for toks in tokens.values():
+        for t in toks:
+            if t["l"] in selection:
+                where.setdefault(t["l"], set()).add(t["n"])
+    lines = [f"# {meta['title']}", "", "## Selected words (lemma: sentence ids)"]
+    lines += [f"- {l}: {', '.join(map(str, sorted(where.get(l, set()))[:3]))}" for l in selection]
+    lines += ["", "## Sentences"]
+    lines += [f"[{s['id']}] {s['text']}" for s in _body_sentences(store, slug)]
+    path = store.path(slug) / "prep_input.md"
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+def import_prep(store, conn, slug) -> list[str]:
+    raw = json.loads((store.path(slug) / "prep.json").read_text(encoding="utf-8"))
+    selected = set(store.read_json(slug, "selection.json")["words"])
+    n = len(store.read_json(slug, "sentences.json"))
+    clean, warnings = prep_import.validate(raw, selected, n)
+    rows = vocab.word_rows(conn, clean["words"].keys())
+    for lemma, w in clean["words"].items():
+        row = rows.get(lemma)
+        if row and (row["state"] == "new" or not row["meaning"]):
+            vocab.update_meaning(conn, row["id"], w["meaning"], w["note"])
+    store.write_json(slug, "prep_clean.json", clean)
+    if store.read_json(slug, "study_state.json") is None:
+        store.write_json(slug, "study_state.json", {"phrase": {}, "sense": {}})
+    store.set_stage(slug, "study")
+    return warnings
+
+
+# ---------- study ----------
+
+def _sentence_text(sentences, sid):
+    return sentences[sid]["text"] if sid is not None and 0 <= sid < len(sentences) else ""
+
+
+def study_view(store, conn, slug, dictionary) -> dict:
+    clean = store.read_json(slug, "prep_clean.json")
+    sentences = store.read_json(slug, "sentences.json")
+    state = store.read_json(slug, "study_state.json", {"phrase": {}, "sense": {}})
+    selection = store.read_json(slug, "selection.json")["words"]
+    counts = {c["lemma"]: c["count"] for g in store.read_json(slug, "candidates.json").values() for c in g}
+    rows = vocab.word_rows(conn, selection)
+    info = dictionary.lookup_many(selection)
+    words = []
+    for lemma in sorted(selection, key=lambda l: -counts.get(l, 0)):
+        e = rows.get(lemma)
+        if not e:
+            continue
+        w = clean["words"].get(lemma, {})
+        example = _sentence_text(sentences, w.get("sentence"))
+        if not example:
+            occ = vocab.latest_sentence(conn, e["id"])
+            example = occ["sentence"] if occ else ""
+        d = info.get(lemma) or {}
+        words.append({"id": e["id"], "text": lemma, "state": e["state"],
+                      "meaning": e["meaning"] or w.get("meaning", ""),
+                      "note": e["note"] or w.get("note", ""), "example": example,
+                      "phonetic": d.get("phonetic", ""), "dict": _short(d.get("translation", ""))})
+
+    def items(kind):
+        out = []
+        for i, c in enumerate(clean[kind + "s"]):
+            st = state[kind].get(str(i))
+            out.append({**c, "index": i, "example": _sentence_text(sentences, c["sentence"]),
+                        "status": st["status"] if st else None})
+        return out
+
+    return {"words": words, "phrases": items("phrase"), "senses": items("sense")}
+
+
+def _remember_local_sense(store, slug, entry_id, lemma, sentence):
+    local = store.read_json(slug, "local_senses.json", [])
+    local.append({"id": entry_id, "lemma": lemma, "sentence": sentence})
+    store.write_json(slug, "local_senses.json", local)
+
+
+def decide_candidate(store, conn, slug, kind, index, add):
+    if kind not in ("phrase", "sense"):
+        raise ValueError(kind)
+    clean = store.read_json(slug, "prep_clean.json")
+    item = clean[kind + "s"][index]
+    state = store.read_json(slug, "study_state.json", {"phrase": {}, "sense": {}})
+    if str(index) in state[kind]:
+        return state[kind][str(index)].get("id")
+    eid = None
+    if add:
+        if kind == "phrase":
+            eid = vocab.add_phrase(conn, item["words"], "new", item["meaning"], item["note"])
+        else:
+            eid = vocab.add_sense(conn, item["word"], "new", item["meaning"], item["note"])
+            _remember_local_sense(store, slug, eid, item["word"], item["sentence"])
+        sentence = _sentence_text(store.read_json(slug, "sentences.json"), item["sentence"])
+        if sentence:
+            vocab.add_occurrence(conn, eid, store.meta(slug)["title"], sentence)
+        review.start_learning(conn, eid)
+        state[kind][str(index)] = {"status": "added", "id": eid}
+    else:
+        state[kind][str(index)] = {"status": "skipped"}
+    store.write_json(slug, "study_state.json", state)
+    return eid
+
+
+# ---------- meanings / status ----------
+
+def apply_meanings(conn, items):
+    n, warnings = 0, []
+    for it in items:
+        e = vocab.get_entry(conn, it.get("id")) if isinstance(it, dict) else None
+        meaning = str(it.get("meaning") or "").strip() if isinstance(it, dict) else ""
+        if not e or not meaning:
+            warnings.append(f"skipped: {it}")
+            continue
+        vocab.update_meaning(conn, e["id"], meaning, str(it.get("note") or "").strip())
+        n += 1
+    return n, warnings
+
+
+def _page_no(p: Path) -> int:
+    m = re.search(r"(\d+)", p.stem)
+    return int(m.group(1)) if m else 0
+
+
+def status(store, conn) -> dict:
+    arts = []
+    for m in store.list():
+        slug, d = m["slug"], store.path(m["slug"])
+        item = {"slug": slug, "title": m["title"], "stage": m["stage"], "todo": None}
+        if m["stage"] == "needs_ocr":
+            item["todo"] = "ocr"
+            item["images"] = [str(p) for p in sorted((d / "pages").glob("page-*"), key=_page_no)]
+            item["write_to"] = str(d / "ocr.md")
+        elif m["stage"] == "needs_prep":
+            item["todo"] = "prep"
+            item["input"] = str(write_prep_input(store, slug))
+            item["write_to"] = str(d / "prep.json")
+        arts.append(item)
+    return {"articles": arts, "missing_meanings": vocab.missing_meanings(conn)}
