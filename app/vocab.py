@@ -182,12 +182,15 @@ def stats(conn) -> dict:
     return out
 
 
-def missing_meanings(conn):
+def missing_meanings(conn, exclude_words=()):
+    """exclude_words: lemmas that an article's own prep step will explain."""
     rows = conn.execute(
         "SELECT * FROM entries WHERE state IN ('new','learning') AND meaning='' ORDER BY id").fetchall()
-    out = []
+    out, skip = [], set(exclude_words)
     for r in rows:
         e = dict(r)
+        if e["type"] == "word" and e["text"] in skip:
+            continue
         occ = latest_sentence(conn, e["id"])
         out.append({"id": e["id"], "type": e["type"], "text": display_text(conn, e),
                     "sentence": occ["sentence"] if occ else ""})

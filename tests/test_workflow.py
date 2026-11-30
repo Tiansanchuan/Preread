@@ -105,3 +105,11 @@ def test_read_marks_write_judgments(store, conn, tmp_path):
     workflow.mark_word(store, conn, slug, "approach", 1, "known")
     workflow.mark_word(store, conn, slug, "smith", 2, "ignored")
     assert judgments.all(conn) == {"risk": 0, "approach": 1}
+
+
+def test_status_does_not_repeat_words_awaiting_prep(store, conn, tmp_path):
+    slug = make(store, conn, tmp_path)
+    workflow.submit_selection(store, conn, slug, ["mitigate"], [])
+    other = vocab.create_entry(conn, "word", "stray", "new")
+    st = workflow.status(store, conn)
+    assert [m["id"] for m in st["missing_meanings"]] == [other]

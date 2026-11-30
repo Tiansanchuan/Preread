@@ -416,7 +416,9 @@ def status(store, conn) -> dict:
             item["input"] = str(write_prep_input(store, slug))
             item["write_to"] = str(d / "prep.json")
         arts.append(item)
-    return {"articles": arts, "missing_meanings": vocab.missing_meanings(conn)}
+    pending = {w for m in store.list() if m["stage"] == "needs_prep"
+               for w in (store.read_json(m["slug"], "selection.json") or {}).get("words", [])}
+    return {"articles": arts, "missing_meanings": vocab.missing_meanings(conn, pending)}
 
 
 # ---------- reading ----------
