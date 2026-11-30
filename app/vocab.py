@@ -1,0 +1,182 @@
+from .db import now_iso
+
+STATES = ("new", "learning", "known", "ignored")
+TYPES = ("word", "phrase", "sense")
+
+
+def _row(r):
+    return dict(r) if r else None
+
+
+def known_lemmas(conn) -> set[str]:
+    return {r[0] for r in conn.execute("SELECT text FROM entries WHERE type='word'")}
+
+
+def find(conn, type_, text, parent_id=0):
+    return _row(conn.execute(
+        "SELECT * FROM entries WHERE type=? AND text=? AND parent_id=?",
+        (type_, text, parent_id)).fetchone())
+
+
+def get_entry(conn, entry_id):
+    return _row(conn.execute("SELECT * FROM entries WHERE id=?", (entry_id,)).fetchone())
+
+
+def create_entry(conn, type_, text, state, parent_id=0, meaning="", note="") -> int:
+    ts = now_iso()
+    with conn:
+        conn.execute(
+            "INSERT OR IGNORE INTO entries(type,text,parent_id,state,meaning,note,created_at,updated_at)"
+            " VALUES (?,?,?,?,?,?,?,?)",
+            (type_, text, parent_id, state, meaning, note, ts, ts))
+    return find(conn, type_, text, parent_id)["id"]
+
+
+def word_rows(conn, lemmas) -> dict:
+    out, lemmas = {}, list(lemmas)
+    for i in range(0, len(lemmas), 500):
+        chunk = lemmas[i:i + 500]
+        q = ("SELECT * FROM entries WHERE type='word' AND parent_id=0 AND text IN (%s)"
+             % ",".join("?" * len(chunk)))
+        out.update({r["text"]: dict(r) for r in conn.execute(q, chunk)})
+    return out
+
+
+def word_ids(conn, lemmas) -> dict:
+    return {k: v["id"] for k, v in word_rows(conn, lemmas).items()}
+
+
+def insert_words(conn, items, source) -> None:
+    ts = now_iso()
+    with conn:
+        conn.executemany(
+            "INSERT OR IGNORE INTO entries(type,text,parent_id,state,created_at,updated_at)"
+            " VALUES ('word',?,0,?,?,?)",
+            [(i["lemma"], i["state"], ts, ts) for i in items])
+    ids = word_ids(conn, [i["lemma"] for i in items])
+    with conn:
+        conn.executemany(
+            "INSERT OR IGNORE INTO forms(form, entry_id) VALUES (?,?)",
+            [(f, ids[i["lemma"]]) for i in items for f in i.get("forms", [])])
+        conn.executemany(
+            "INSERT INTO occurrences(entry_id,source,sentence,created_at) VALUES (?,?,?,?)",
+            [(ids[i["lemma"]], source, i["sentence"], ts)
+             for i in items if i["state"] == "new" and i.get("sentence")])
+
+
+def set_state(conn, entry_id, state) -> None:
+    if state not in ("new", "known", "ignored"):
+        raise ValueError(f"set_state cannot set {state!r}; use review.start_learning")
+    with conn:
+        conn.execute("UPDATE entries SET state=?, due=NULL, updated_at=? WHERE id=?",
+                     (state, now_iso(), entry_id))
+
+
+def update_meaning(conn, entry_id, meaning, note="") -> None:
+    with conn:
+        conn.execute("UPDATE entries SET meaning=?, note=?, updated_at=? WHERE id=?",
+                     (meaning, note, now_iso(), entry_id))
+
+
+def add_occurrence(conn, entry_id, source, sentence) -> None:
+    with conn:
+        conn.execute("INSERT INTO occurrences(entry_id,source,sentence,created_at) VALUES (?,?,?,?)",
+                     (entry_id, source, sentence, now_iso()))
+
+
+def latest_sentence(conn, entry_id):
+    r = conn.execute("SELECT sentence, source FROM occurrences WHERE entry_id=? ORDER BY id DESC LIMIT 1",
+                     (entry_id,)).fetchone()
+    return dict(r) if r else None
+
+
+def add_phrase(conn, lemmas, state, meaning="", note="") -> int:
+    words = [w.lower() for w in lemmas if w.strip()]
+    pid = create_entry(conn, "phrase", " ".join(words), state, meaning=meaning, note=note)
+    ids = word_ids(conn, set(words))
+    with conn:
+        conn.executemany("INSERT OR IGNORE INTO entry_words(phrase_id, word_id) VALUES (?,?)",
+                         [(pid, w) for w in ids.values()])
+    return pid
+
+
+def add_sense(conn, lemma, state, meaning="", note="") -> int:
+    lemma = lemma.lower()
+    parent = create_entry(conn, "word", lemma, "known")
+    n = conn.execute("SELECT COUNT(*) FROM entries WHERE type='sense' AND parent_id=?",
+                     (parent,)).fetchone()[0]
+    return create_entry(conn, "sense", f"{lemma}#{n + 1}", state, parent_id=parent,
+                        meaning=meaning, note=note)
+
+
+def senses_of(conn, word_id):
+    return [dict(r) for r in conn.execute(
+        "SELECT * FROM entries WHERE type='sense' AND parent_id=? ORDER BY id", (word_id,))]
+
+
+def phrases_of_word(conn, word_id):
+    return [dict(r) for r in conn.execute(
+        "SELECT e.* FROM entries e JOIN entry_words w ON e.id=w.phrase_id WHERE w.word_id=? ORDER BY e.id",
+        (word_id,))]
+
+
+def active_phrases(conn):
+    return [dict(r) for r in conn.execute(
+        "SELECT * FROM entries WHERE type='phrase' AND state IN ('new','learning') ORDER BY id")]
+
+
+def display_text(conn, entry) -> str:
+    if entry["type"] == "sense":
+        parent = get_entry(conn, entry["parent_id"])
+        return parent["text"] if parent else entry["text"].split("#")[0]
+    return entry["text"]
+
+
+def delete_entry(conn, entry_id) -> None:
+    children = [r[0] for r in conn.execute(
+        "SELECT id FROM entries WHERE type='sense' AND parent_id=?", (entry_id,))]
+    with conn:
+        for eid in [entry_id, *children]:
+            conn.execute("DELETE FROM entries WHERE id=?", (eid,))
+            conn.execute("DELETE FROM forms WHERE entry_id=?", (eid,))
+            conn.execute("DELETE FROM entry_words WHERE phrase_id=? OR word_id=?", (eid, eid))
+            conn.execute("DELETE FROM occurrences WHERE entry_id=?", (eid,))
+            conn.execute("DELETE FROM review_log WHERE entry_id=?", (eid,))
+
+
+def search(conn, q="", type_=None, state=None, limit=50, offset=0):
+    sql, params = "SELECT * FROM entries WHERE 1=1", []
+    if q:
+        sql += " AND text LIKE ?"
+        params.append(q.lower() + "%")
+    if type_:
+        sql += " AND type=?"
+        params.append(type_)
+    if state:
+        sql += " AND state=?"
+        params.append(state)
+    sql += " ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?"
+    params += [limit, offset]
+    rows = [dict(r) for r in conn.execute(sql, params)]
+    for e in rows:
+        e["display"] = display_text(conn, e)
+    return rows
+
+
+def stats(conn) -> dict:
+    out = {}
+    for r in conn.execute("SELECT type, state, COUNT(*) AS n FROM entries GROUP BY type, state"):
+        out.setdefault(r["type"], {})[r["state"]] = r["n"]
+    return out
+
+
+def missing_meanings(conn):
+    rows = conn.execute(
+        "SELECT * FROM entries WHERE state IN ('new','learning') AND meaning='' ORDER BY id").fetchall()
+    out = []
+    for r in rows:
+        e = dict(r)
+        occ = latest_sentence(conn, e["id"])
+        out.append({"id": e["id"], "type": e["type"], "text": display_text(conn, e),
+                    "sentence": occ["sentence"] if occ else ""})
+    return out
