@@ -61,8 +61,7 @@ def candidates_view(store, conn, slug, dictionary) -> dict:
     return {"words": group("words"), "proper": group("proper")}
 
 
-def submit_selection(store, conn, slug, selected, proper_selected, rest_known=True) -> None:
-    """rest_known=False records only the picked words; unpicked candidates stay unrecorded."""
+def submit_selection(store, conn, slug, selected, proper_selected) -> None:
     if store.meta(slug).get("stage") != "select":
         raise ValueError("article is not in the selection stage")
     cands = store.read_json(slug, "candidates.json")
@@ -76,8 +75,6 @@ def submit_selection(store, conn, slug, selected, proper_selected, rest_known=Tr
             state = "new" if c["lemma"] in picked else default
             if state == "new":
                 chosen.append(c["lemma"])
-            elif not rest_known:
-                continue
             items.append({"lemma": c["lemma"], "forms": c["forms"], "state": state,
                           "sentence": sentences[c["sentence"]]["text"]})
     vocab.insert_words(conn, items, source)

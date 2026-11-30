@@ -19,7 +19,6 @@ STATIC = Path(__file__).parent / "static"
 class SelectionIn(BaseModel):
     selected: list[str] = []
     proper_selected: list[str] = []
-    rest_known: bool = True
 
 
 class DecideIn(BaseModel):
@@ -136,7 +135,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         need(slug)
         try:
             with db() as conn:
-                workflow.submit_selection(store, conn, slug, body.selected, body.proper_selected, body.rest_known)
+                workflow.submit_selection(store, conn, slug, body.selected, body.proper_selected)
         except ValueError as e:
             raise HTTPException(400, str(e))
         return store.meta(slug)

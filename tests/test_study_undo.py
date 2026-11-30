@@ -7,10 +7,10 @@ from app import review, vocab, workflow
 TEXT = "We take into account the cost. The cost is novel."
 
 
-def prepared(store, conn, rest_known=True):
+def prepared(store, conn):
     slug = store.create("a.txt", TEXT.encode())
     workflow.ingest(store, conn, slug)
-    workflow.submit_selection(store, conn, slug, ["cost"], [], rest_known=rest_known)
+    workflow.submit_selection(store, conn, slug, ["cost"], [])
     prep = {"words": {"cost": {"meaning": "成本", "sentence": 1, "sentence_zh": "成本是新的。"}},
             "phrases": [{"text": "take into account", "words": ["take", "into", "account"],
                          "kind": "idiom", "meaning": "考虑", "sentence": 0}],
@@ -18,12 +18,6 @@ def prepared(store, conn, rest_known=True):
     (store.path(slug) / "prep.json").write_text(json.dumps(prep, ensure_ascii=False), encoding="utf-8")
     workflow.import_prep(store, conn, slug)
     return slug
-
-
-def test_only_new_words_leaves_rest_unrecorded(store, conn):
-    prepared(store, conn, rest_known=False)
-    assert vocab.find(conn, "word", "cost")["state"] == "new"
-    assert vocab.find(conn, "word", "we") is None
 
 
 def test_study_marks_highlight_word_in_sentence(store, conn, tmp_path):
