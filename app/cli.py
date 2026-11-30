@@ -1,0 +1,68 @@
+import argparse
+import json
+import sys
+from contextlib import closing
+from pathlib import Path
+
+from . import workflow
+from .articles import ArticleStore
+from .config import Settings
+from .db import connect
+
+
+def _print(obj) -> None:
+    print(json.dumps(obj, ensure_ascii=False, indent=2))
+
+
+def main(argv=None) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
+    p = argparse.ArgumentParser(prog="python -m app.cli")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("status", help="list articles needing OCR/prep and entries missing meanings")
+    sub.add_parser("ocr-done", help="build candidates from reading/<slug>/ocr.md").add_argument("slug")
+    sub.add_parser("import", help="validate and import reading/<slug>/prep.json").add_argument("slug")
+    sub.add_parser("meanings", help="apply a meanings JSON list [{id, meaning, note}]").add_argument("file")
+    sv = sub.add_parser("serve", help="run the web app")
+    sv.add_argument("--port", type=int, default=8765)
+    args = p.parse_args(argv)
+
+    settings = Settings()
+    if args.cmd == "serve":
+        import uvicorn
+        from .server import create_app
+        print(f"open http://127.0.0.1:{args.port}")
+        uvicorn.run(create_app(settings), host="127.0.0.1", port=args.port)
+        return 0
+
+    store = ArticleStore(settings.reading_dir)
+    with closing(connect(settings.db_path)) as conn:
+        if args.cmd == "status":
+            _print(workflow.status(store, conn))
+        elif args.cmd == "ocr-done":
+            workflow.finish_ocr(store, conn, args.slug)
+            print(f"ok: {args.slug} is ready for word selection in the web app")
+        elif args.cmd == "import":
+            try:
+                warnings = workflow.import_prep(store, conn, args.slug)
+            except (ValueError, json.JSONDecodeError) as e:
+                print(f"ERROR: {e}")
+                return 1
+            print("ok" if not warnings else "ok with warnings:\n" + "\n".join(warnings))
+        elif args.cmd == "meanings":
+            f = Path(args.file)
+            try:
+                items = json.loads(f.read_text(encoding="utf-8"))
+                if not isinstance(items, list):
+                    raise ValueError("meanings file must be a JSON list")
+            except (ValueError, json.JSONDecodeError) as e:
+                print(f"ERROR: {e}")
+                return 1
+            n, warnings = workflow.apply_meanings(conn, items)
+            f.unlink()
+            print(f"updated {n}" + ("\n" + "\n".join(warnings) if warnings else ""))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
