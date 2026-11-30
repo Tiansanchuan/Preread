@@ -3,8 +3,8 @@ import re
 from pathlib import Path
 
 from . import extract as ex
-from . import prep_import, review, textproc, vocab
-from .config import PAPER_IGNORE
+from . import judgments, prep_import, review, textproc, vocab
+from .config import PAPER_IGNORE, PICK_P, SKIP_P
 
 
 # ---------- ingest ----------
@@ -47,21 +47,36 @@ def candidates_view(store, conn, slug, dictionary) -> dict:
     cands = store.read_json(slug, "candidates.json")
     sentences = store.read_json(slug, "sentences.json")
     known = vocab.known_lemmas(conn)
+    labels = judgments.all(conn)
+    model = judgments.model(conn, dictionary)
     info = dictionary.lookup_many([c["lemma"] for g in cands.values() for c in g])
 
     def enrich(c):
         d = info.get(c["lemma"]) or {}
-        return {**c, "translation": _short(d.get("translation", "")), "tags": d.get("tags", []),
-                "rank": d.get("rank", 0), "example": sentences[c["sentence"]]["text"]}
+        rank = d.get("rank", 0)
+        return {**c, "translation": _short(d.get("translation", "")), "rank": rank,
+                "p": model.p(rank), "example": sentences[c["sentence"]]["text"]}
 
-    def group(name):
-        items = [enrich(c) for c in cands[name] if c["lemma"] not in known]
+    def rarest_first(items):
         return sorted(items, key=lambda c: -(c["rank"] or 10 ** 6))
 
-    return {"words": group("words"), "proper": group("proper")}
+    words, hidden = [], []
+    for c in (enrich(c) for c in cands["words"] if c["lemma"] not in known):
+        p = c["p"]
+        if labels.get(c["lemma"]) == 0 or p is None or p < PICK_P:
+            words.append({**c, "checked": True})
+        elif p >= SKIP_P:
+            hidden.append({**c, "checked": False})
+        else:
+            words.append({**c, "checked": False})
+    proper = [enrich(c) for c in cands["proper"] if c["lemma"] not in known]
+    return {"words": rarest_first(words), "hidden": rarest_first(hidden), "proper": rarest_first(proper),
+            "model": {"n": len(labels), "mid": model.midpoint()}}
 
 
-def submit_selection(store, conn, slug, selected, proper_selected) -> None:
+def submit_selection(store, conn, slug, selected, proper_selected, shown=None) -> None:
+    """Checked → new. Shown but unchecked → known. Hidden (not shown, not checked) → not recorded.
+    shown=None means every candidate word was shown."""
     if store.meta(slug).get("stage") != "select":
         raise ValueError("article is not in the selection stage")
     cands = store.read_json(slug, "candidates.json")
@@ -69,18 +84,26 @@ def submit_selection(store, conn, slug, selected, proper_selected) -> None:
     source = store.meta(slug)["title"]
     sel = {s.lower() for s in selected}
     psel = {s.lower() for s in proper_selected}
-    items, chosen = [], []
+    seen = None if shown is None else {s.lower() for s in shown}
+    items, chosen, judged = [], [], []
     for group, picked, default in (("words", sel, "known"), ("proper", psel, "ignored")):
         for c in cands[group]:
-            state = "new" if c["lemma"] in picked else default
-            if state == "new":
+            if c["lemma"] in picked:
+                state = "new"
                 chosen.append(c["lemma"])
+            elif group == "words" and seen is not None and c["lemma"] not in seen:
+                continue
+            else:
+                state = default
+            if group == "words":
+                judged.append((c["lemma"], state == "known"))
             items.append({"lemma": c["lemma"], "forms": c["forms"], "state": state,
                           "sentence": sentences[c["sentence"]]["text"]})
     vocab.insert_words(conn, items, source)
     for lemma, row in vocab.word_rows(conn, chosen).items():
         if row["state"] in ("known", "ignored"):
             vocab.set_state(conn, row["id"], "new")
+    judgments.record(conn, judged, "select")
     store.write_json(slug, "selection.json", {"words": sorted(chosen)})
     store.set_stage(slug, "needs_prep")
 
@@ -412,6 +435,8 @@ def mark_word(store, conn, slug, lemma, sentence_id, action) -> int:
             _remember_local_sense(store, slug, eid, lemma, sentence_id)
             return eid
     eid = vocab.create_entry(conn, "word", lemma, "known")
+    if action in ("unknown", "known"):
+        judgments.record(conn, [(lemma, action == "known")], "read")
     if action == "unknown":
         e = vocab.get_entry(conn, eid)
         if e["state"] == "learning":

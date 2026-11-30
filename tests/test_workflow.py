@@ -63,3 +63,45 @@ def test_meanings_and_status(store, conn, tmp_path):
     m = vocab.find(conn, "word", "mitigate")
     n, warns = workflow.apply_meanings(conn, [{"id": m["id"], "meaning": "缓解", "note": ""}, {"id": 9999, "meaning": "x"}])
     assert n == 1 and warns
+
+
+from app import judgments
+from tests.conftest import make_dict
+
+RANKS = {"the": 1, "they": 10, "into": 30, "take": 50, "then": 100, "run": 200, "test": 600,
+         "risk": 300, "account": 400, "approach": 900, "researcher": 3000, "mitigate": 15000}
+
+
+def test_candidate_tiers(store, conn, tmp_path):
+    d = make_dict(tmp_path, RANKS)
+    slug = make(store, conn, tmp_path)
+    judgments.record(conn, [("approach", False)], "calibrate")
+    view = workflow.candidates_view(store, conn, slug, d)
+    shown = {w["lemma"]: w["checked"] for w in view["words"]}
+    hidden = {w["lemma"] for w in view["hidden"]}
+    assert shown == {"researcher": False, "mitigate": True, "novel": True, "approach": True}
+    assert hidden == {"the", "they", "into", "take", "then", "run", "test", "risk", "account"}
+    assert view["model"]["n"] == 1 and view["model"]["mid"] > 0
+    assert "tags" not in view["words"][0]
+    assert [w["lemma"] for w in view["words"]] == ["novel", "mitigate", "researcher", "approach"]  # rarest first
+
+
+def test_submit_with_shown_skips_hidden_and_records_judgments(store, conn, tmp_path):
+    slug = make(store, conn, tmp_path)
+    workflow.submit_selection(store, conn, slug, ["mitigate", "risk"], [],
+                              shown=["researcher", "mitigate", "novel"])
+    assert vocab.find(conn, "word", "mitigate")["state"] == "new"
+    assert vocab.find(conn, "word", "risk")["state"] == "new"        # checked from the hidden list
+    assert vocab.find(conn, "word", "researcher")["state"] == "known"
+    assert vocab.find(conn, "word", "the") is None                    # hidden, not recorded
+    assert vocab.find(conn, "word", "smith")["state"] == "ignored"
+    assert judgments.all(conn) == {"mitigate": 0, "risk": 0, "researcher": 1, "novel": 1}
+
+
+def test_read_marks_write_judgments(store, conn, tmp_path):
+    slug = make(store, conn, tmp_path)
+    workflow.submit_selection(store, conn, slug, [], [], shown=[])
+    workflow.mark_word(store, conn, slug, "risk", 0, "unknown")
+    workflow.mark_word(store, conn, slug, "approach", 1, "known")
+    workflow.mark_word(store, conn, slug, "smith", 2, "ignored")
+    assert judgments.all(conn) == {"risk": 0, "approach": 1}
