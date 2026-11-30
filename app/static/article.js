@@ -1,0 +1,227 @@
+nav('index');
+const slug = new URLSearchParams(location.search).get('slug');
+const main = document.getElementById('main');
+const popup = document.getElementById('popup');
+const phraseBtn = document.getElementById('phrase-btn');
+const modal = document.getElementById('modal');
+let tab = sessionStorage.getItem('tab:' + slug) || 'study';
+
+async function load() {
+  const meta = await api(`/api/articles/${slug}`);
+  document.getElementById('title').textContent = meta.title;
+  document.title = meta.title;
+  const tabs = document.getElementById('tabs');
+  tabs.hidden = meta.stage !== 'study';
+  tabs.querySelectorAll('button').forEach((b) => {
+    b.classList.toggle('on', b.dataset.tab === tab);
+    b.onclick = () => { tab = b.dataset.tab; sessionStorage.setItem('tab:' + slug, tab); load(); };
+  });
+  if (meta.stage === 'select') return renderSelect();
+  if (meta.stage === 'needs_ocr' || meta.stage === 'needs_prep') return renderWaiting(meta.stage);
+  if (meta.stage === 'study') return tab === 'read' ? renderRead() : renderStudy();
+  main.textContent = '处理中…';
+}
+
+// ---------- select ----------
+async function renderSelect() {
+  const d = await api(`/api/articles/${slug}/candidates`);
+  main.innerHTML = '';
+  main.append(el('p', { class: 'hint' },
+    `勾选你不会的词（已按难度排序，生僻词在前）。未勾选的候选词会记为"会了"，未勾选的专有名词会记为"忽略"。`));
+  const section = (title, items, name) => [
+    el('h2', {}, `${title}（${items.length}）`),
+    el('div', { class: 'cands' }, ...items.map((c) => el('label', { class: 'cand', title: c.translation || '' },
+      el('input', { type: 'checkbox', name, value: c.lemma }),
+      el('b', {}, c.lemma),
+      el('span', { class: 'meta' }, [c.forms.join(', '), `×${c.count}`, ...c.tags].join('  ')),
+      el('div', { class: 'ex' }, c.example)))),
+  ];
+  main.append(...section('候选词', d.words, 'w'), ...section('可能是专有名词', d.proper, 'p'));
+  main.append(el('p', {}, el('button', { class: 'primary', onclick: async () => {
+    const pick = (n) => [...main.querySelectorAll(`input[name=${n}]:checked`)].map((i) => i.value);
+    const selected = pick('w'), proper_selected = pick('p');
+    if (!confirm(`选了 ${selected.length + proper_selected.length} 个生词，其余记为"会了 / 忽略"。确定提交？`)) return;
+    await api(`/api/articles/${slug}/selection`, { method: 'POST', body: { selected, proper_selected } });
+    load();
+  } }, '提交选词')));
+}
+
+function renderWaiting(stage) {
+  main.innerHTML = '';
+  main.append(el('div', { class: 'card' },
+    el('p', {}, `请在 Claude Code 中运行 /prep（${stage === 'needs_ocr' ? '识别图片文字' : '生成生词讲解、短语和熟词僻义'}）。`),
+    el('button', { class: 'primary', onclick: load }, '完成了，刷新')));
+}
+
+// ---------- study ----------
+async function renderStudy() {
+  const d = await api(`/api/articles/${slug}/study`);
+  const showNote = localStorage.getItem('showNote') !== '0';
+  main.innerHTML = '';
+  const fresh = d.words.filter((w) => w.state === 'new');
+  main.append(el('p', {},
+    el('label', {}, el('input', { type: 'checkbox', checked: showNote, onchange: (e) => {
+      localStorage.setItem('showNote', e.target.checked ? '1' : '0'); renderStudy();
+    } }), ' 显示词根 / 记忆提示'),
+    fresh.length ? el('button', { style: 'margin-left:12px', onclick: async () => {
+      for (const w of fresh) await api(`/api/entries/${w.id}/study`, { method: 'POST' });
+      renderStudy();
+    } }, `全部标为学过（${fresh.length}）`) : null));
+  main.append(el('h2', {}, `生词（${d.words.length}）`), ...d.words.map((w) => wordCard(w, showNote)));
+  if (d.phrases.length) main.append(el('h2', {}, '短语候选'), ...d.phrases.map((p) => candCard('phrase', p, p.text, showNote)));
+  if (d.senses.length) main.append(el('h2', {}, '熟词僻义候选'), ...d.senses.map((s) => candCard('sense', s, s.word, showNote)));
+  main.append(el('p', {}, el('button', { class: 'primary', onclick: () => document.querySelector('[data-tab=read]').click() }, '去读原文 →')));
+}
+
+function wordCard(w, showNote) {
+  return el('div', { class: 'card' },
+    el('div', { class: 'head' },
+      el('b', { class: 'word' }, w.text),
+      w.phonetic ? el('span', { class: 'phon' }, `/${w.phonetic}/`) : null,
+      el('button', { onclick: () => speak(w.text) }, '🔊'),
+      el('span', { class: `badge st-${w.state}` }, STATE_ZH[w.state])),
+    el('div', { class: 'meaning' }, w.meaning || '（暂无讲解）'),
+    w.example ? el('div', { class: 'ex' }, w.example) : null,
+    showNote && w.note ? el('div', { class: 'note' }, w.note) : null,
+    w.dict ? el('div', { class: 'dict' }, '词典：' + w.dict) : null,
+    w.state === 'new' ? el('div', { class: 'actions' }, el('button', { class: 'primary', onclick: async () => {
+      await api(`/api/entries/${w.id}/study`, { method: 'POST' }); renderStudy();
+    } }, '学过了')) : null);
+}
+
+function candCard(kind, c, title, showNote) {
+  const decide = async (add) => {
+    await api(`/api/articles/${slug}/candidates/${kind}/${c.index}`, { method: 'POST', body: { add } });
+    renderStudy();
+  };
+  return el('div', { class: 'card' },
+    el('div', { class: 'head' },
+      el('b', { class: 'word' }, title),
+      kind === 'phrase' ? el('span', { class: 'badge' }, c.kind) : null,
+      el('button', { onclick: () => speak(title) }, '🔊')),
+    el('div', { class: 'meaning' }, c.meaning),
+    c.example ? el('div', { class: 'ex' }, c.example) : null,
+    showNote && c.note ? el('div', { class: 'note' }, c.note) : null,
+    c.status ? el('span', { class: 'badge' }, c.status === 'added' ? '已加入' : '已跳过')
+      : el('div', { class: 'actions' },
+        el('button', { class: 'primary', onclick: () => decide(true) }, '加入'),
+        el('button', { onclick: () => decide(false) }, '跳过')));
+}
+
+// ---------- read ----------
+async function renderRead() {
+  const d = await api(`/api/articles/${slug}/read`);
+  const y = window.scrollY;
+  main.innerHTML = '';
+  const group = (list) => list.reduce((m, x) => ((m[x.para] ||= []).push(x), m), {});
+  const phraseAt = group(d.phrases), senseAt = group(d.senses);
+  for (const p of d.paragraphs) {
+    if (['figure', 'table', 'formula'].includes(p.kind)) {
+      const label = { figure: '图', table: '表格', formula: '公式' }[p.kind];
+      main.append(el('div', { class: 'figure', onclick: p.image ? () => showImage(p.image) : null },
+        `[${label}]${p.image ? ' 点击查看' : ''}`));
+      continue;
+    }
+    const refs = d.refs_start !== null && p.id >= d.refs_start;
+    const node = el(p.kind === 'heading' ? 'h2' : 'p', { class: `para ${p.kind}${refs ? ' refs' : ''}`, 'data-para': p.id });
+    renderTokens(node, p, d.tokens[p.id] || [], d.states, phraseAt[p.id] || [], senseAt[p.id] || []);
+    if (p.page) node.append(el('button', { class: 'page-btn', onclick: () => showImage(`pages/page-${p.page}.png`) }, '原页'));
+    main.append(node);
+  }
+  main.append(el('p', {}, el('button', { class: 'primary', onclick: finish }, '读完了')));
+  window.scrollTo(0, y);
+}
+
+function renderTokens(node, p, toks, states, phrases, senses) {
+  let pos = 0;
+  const text = p.text;
+  for (const t of toks) {
+    if (t.s > pos) node.append(text.slice(pos, t.s));
+    const st = states[t.l];
+    const ph = phrases.filter((x) => t.s >= x.s && t.e <= x.e);
+    const se = senses.find((x) => x.s === t.s);
+    const cls = ['tok'];
+    if (st && (st.state === 'new' || st.state === 'learning')) cls.push('st-' + st.state);
+    if (ph.length) cls.push('in-phrase');
+    if (se) cls.push('sense');
+    const span = el('span', { class: cls.join(' '), 'data-s': t.s, 'data-e': t.e }, text.slice(t.s, t.e));
+    span.onclick = (ev) => openPopup(ev, t, st, ph, se);
+    node.append(span);
+    pos = t.e;
+  }
+  if (pos < text.length) node.append(text.slice(pos));
+}
+
+async function openPopup(ev, t, st, phrases, sense) {
+  ev.stopPropagation();
+  if (!getSelection().isCollapsed) return;
+  const info = await api(`/api/dict/${encodeURIComponent(t.l)}`);
+  const e = info.entry;
+  popup.innerHTML = '';
+  const act = (action) => async () => {
+    await api(`/api/articles/${slug}/mark`, { method: 'POST', body: { lemma: t.l, sentence: t.n, action } });
+    popup.hidden = true;
+    renderRead();
+  };
+  popup.append(
+    el('div', { class: 'head' },
+      el('b', { class: 'word' }, t.l),
+      info.dict && info.dict.phonetic ? el('span', { class: 'phon' }, `/${info.dict.phonetic}/`) : null,
+      el('button', { onclick: () => speak(t.l) }, '🔊'),
+      e ? el('span', { class: `badge st-${e.state}` }, STATE_ZH[e.state]) : null),
+    e && e.meaning ? el('div', { class: 'meaning' }, e.meaning) : null,
+    info.dict ? el('div', { class: 'dict' }, info.dict.translation) : null,
+    ...info.senses.map((s) => el('div', { class: 'note' }, `义项：${s.meaning || '（待讲解）'}`)),
+    ...phrases.map((p) => el('div', { class: 'note' }, `短语 ${p.text}：${p.meaning || '（待讲解）'}`)),
+    el('div', { class: 'actions' },
+      el('button', { onclick: act('unknown') }, '不会'),
+      el('button', { onclick: act('known') }, '会了'),
+      el('button', { onclick: act('ignored') }, '忽略'),
+      el('button', { onclick: act('sense') }, '这个意思我不懂')));
+  popup.style.top = ev.pageY + 14 + 'px';
+  popup.style.left = Math.max(8, Math.min(ev.pageX - 20, window.innerWidth - 360)) + 'px';
+  popup.hidden = false;
+  const ids = [st && st.state === 'learning' ? st.id : null,
+    ...phrases.filter((p) => p.state === 'learning').map((p) => p.id),
+    sense ? sense.id : null].filter(Boolean);
+  for (const id of ids) api(`/api/articles/${slug}/clicked`, { method: 'POST', body: { entry_id: id } });
+}
+
+document.addEventListener('click', (ev) => { if (!popup.contains(ev.target)) popup.hidden = true; });
+
+document.addEventListener('mouseup', (ev) => {
+  if (ev.target === phraseBtn) return;
+  const sel = getSelection();
+  phraseBtn.hidden = true;
+  if (!sel.rangeCount || sel.isCollapsed) return;
+  const range = sel.getRangeAt(0);
+  const anchor = range.commonAncestorContainer;
+  const para = (anchor.nodeType === 1 ? anchor : anchor.parentElement).closest('[data-para]');
+  if (!para) return;
+  const toks = [...para.querySelectorAll('.tok')].filter((s) => range.intersectsNode(s));
+  if (toks.length < 2) return;
+  phraseBtn.style.top = ev.pageY + 10 + 'px';
+  phraseBtn.style.left = ev.pageX + 'px';
+  phraseBtn.hidden = false;
+  phraseBtn.onclick = async () => {
+    await api(`/api/articles/${slug}/phrases`, { method: 'POST', body: {
+      para: Number(para.dataset.para), start: Number(toks[0].dataset.s), end: Number(toks[toks.length - 1].dataset.e) } });
+    phraseBtn.hidden = true;
+    sel.removeAllRanges();
+    renderRead();
+  };
+});
+
+function showImage(path) {
+  modal.innerHTML = '';
+  modal.append(el('img', { src: `/api/articles/${slug}/file/${path}` }));
+  modal.hidden = false;
+  modal.onclick = () => { modal.hidden = true; };
+}
+
+async function finish() {
+  const r = await api(`/api/articles/${slug}/done`, { method: 'POST' });
+  alert(`已记录 ${r.reviewed} 个词条的阅读复习。读完的文章可以回首页删除。`);
+}
+
+load();
