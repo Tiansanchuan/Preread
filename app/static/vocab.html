@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="zh"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>词库</title><link rel="stylesheet" href="/static/app.css"></head>
+<body><header id="nav"></header>
+<main>
+  <h1>词库</h1>
+  <p class="hint" id="stats"></p>
+  <div class="card">
+    <input id="q" placeholder="搜索（前缀）">
+    <select id="type"><option value="">全部类型</option><option value="word">单词</option><option value="phrase">短语</option><option value="sense">义项</option></select>
+    <select id="state"><option value="">全部状态</option><option value="new">新词</option><option value="learning">正在学</option><option value="known">会了</option><option value="ignored">忽略</option></select>
+  </div>
+  <table><thead><tr><th>词条</th><th>类型</th><th>状态</th><th>释义（点击编辑）</th><th></th></tr></thead><tbody id="rows"></tbody></table>
+  <button id="more" hidden>加载更多</button>
+</main>
+<script src="/static/common.js"></script><script src="/static/vocab.js"></script>
+</body></html>
