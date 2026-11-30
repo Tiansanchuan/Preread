@@ -4,3 +4,4 @@ reading/
 __pycache__/
 .pytest_cache/
 .superpowers/
+.pytest_tmp/
