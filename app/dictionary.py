@@ -1,4 +1,5 @@
 import csv
+import re
 import sqlite3
 from pathlib import Path
 
@@ -28,14 +29,25 @@ def build(csv_path, db_path) -> int:
     conn.executescript(
         "DROP TABLE IF EXISTS dict;"
         "CREATE TABLE dict(word TEXT PRIMARY KEY, phonetic TEXT, translation TEXT,"
-        " tag TEXT, bnc INTEGER, frq INTEGER, base TEXT);")
+        " tag TEXT, bnc INTEGER, frq INTEGER, base TEXT, cap INTEGER);")
+    lower_seen = set()
+
+    def rows(f):
+        for r in csv.DictReader(f):
+            raw = (r.get("word") or "").strip()
+            if not raw:
+                continue
+            if raw == raw.lower():
+                lower_seen.add(raw)
+            yield (raw.lower(), r.get("phonetic") or "",
+                   (r.get("translation") or "").replace("\\n", "\n").strip(),
+                   r.get("tag") or "", _int(r.get("bnc")), _int(r.get("frq")),
+                   _base(r.get("exchange") or ""), 0 if raw == raw.lower() else 1)
+
     with open(csv_path, encoding="utf-8", newline="") as f:
-        rows = ((r["word"].strip().lower(), r.get("phonetic") or "",
-                 (r.get("translation") or "").replace("\\n", "\n").strip(),
-                 r.get("tag") or "", _int(r.get("bnc")), _int(r.get("frq")),
-                 _base(r.get("exchange") or ""))
-                for r in csv.DictReader(f) if (r.get("word") or "").strip())
-        conn.executemany("INSERT OR IGNORE INTO dict VALUES (?,?,?,?,?,?,?)", rows)
+        conn.executemany("INSERT OR IGNORE INTO dict VALUES (?,?,?,?,?,?,?,?)", rows(f))
+    # a word written in lowercase somewhere in ECDICT is an ordinary word, not only a name
+    conn.executemany("UPDATE dict SET cap=0 WHERE word=? AND cap=1", ((w,) for w in lower_seen))
     conn.commit()
     n = conn.execute("SELECT COUNT(*) FROM dict").fetchone()[0]
     conn.close()
@@ -46,6 +58,7 @@ class Dictionary:
     def __init__(self, db_path):
         self.path = Path(db_path)
         self._conn = None
+        self._bases = None
 
     def _c(self):
         if self._conn is None and self.path.exists():
@@ -86,3 +99,19 @@ class Dictionary:
 
     def lookup(self, word):
         return self.lookup_many([word]).get(word.lower())
+
+
+    def ranked_bases(self) -> list:
+        """[(word, rank)] of plain lowercase base forms with a COCA rank, most common first."""
+        if self._bases is None:
+            c = self._c()
+            if c is None:
+                return []
+            cols = {r[1] for r in c.execute("PRAGMA table_info(dict)")}
+            q = "SELECT word, frq FROM dict WHERE frq>0 AND (base IS NULL OR base='')"
+            if "cap" in cols:
+                q += " AND cap=0"
+            word = re.compile(r"^[a-z]{2,}$")
+            self._bases = sorted(((w, r) for w, r in c.execute(q) if word.match(w)),
+                                 key=lambda x: (x[1], x[0]))
+        return self._bases
