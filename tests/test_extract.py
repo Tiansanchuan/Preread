@@ -83,8 +83,8 @@ def test_scanned_pdf_and_image(tmp_path):
 
 def test_clean_applies_nfkc():
     from app.extract import _clean
-    assert _clean("𝑥") == "x"
-    assert _clean("ﬁnd") == "find"
+    assert _clean("𝑥")[0] == "x"
+    assert _clean("ﬁnd")[0] == "find"
     ps = paragraphs_from_markdown("ﬁnd the 𝑥")
     assert ps[0]["text"] == "find the x"
 

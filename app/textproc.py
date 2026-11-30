@@ -1,3 +1,4 @@
+import re
 from functools import lru_cache
 
 import spacy
@@ -54,21 +55,42 @@ def refine_lemma(form: str, lemma: str, tag: str, lex: dict) -> str:
     return l
 
 
+_EDGE_PUNCT = "()[]{}<>\"'.,;:!?*"
+_CODE_CHARS = re.compile(r"[/\\_=@#$%^&|~`]|[A-Za-z0-9]\.[A-Za-z0-9]")
+_INNER_CAP = re.compile(r"[a-z][A-Z]")
+
+
+def _in_code(text, start, end, spans) -> bool:
+    """Token is inside inline code, or part of a path / identifier / file name (app/config.py, run_server)."""
+    if any(s <= start and end <= e for s, e in spans):
+        return True
+    a, b = start, end
+    while a > 0 and not text[a - 1].isspace():
+        a -= 1
+    while b < len(text) and not text[b].isspace():
+        b += 1
+    return bool(_CODE_CHARS.search(text[a:b].strip(_EDGE_PUNCT)))
+
+
 def analyze(paragraphs, dictionary=None):
     nlp = get_nlp()
     sentences, tokens, raw = [], {}, []
     targets = [p for p in paragraphs if p["kind"] in ANALYZED_KINDS and p["text"].strip()]
     for para, doc in zip(targets, nlp.pipe([p["text"] for p in targets])):
         toks = []
+        text = para["text"]
         for sent in doc.sents:
             sid = len(sentences)
             sentences.append({"id": sid, "para": para["id"], "text": sent.text.strip()})
             for t in sent:
-                if not t.is_alpha:
+                if not t.is_alpha or not t.text.isascii():
                     continue
-                proper = para["kind"] != "heading" and (
-                    (t.text[0].isupper() and not t.is_sent_start)
-                    or (len(t.text) >= 2 and t.text.isupper()))
+                if _in_code(para["text"], t.idx, t.idx + len(t.text), para.get("code", [])):
+                    continue
+                proper = bool(_INNER_CAP.search(t.text)) or (para["kind"] != "heading" and (
+                    (t.text[0].isupper() and not t.is_sent_start
+                     and any(ch.isalpha() for ch in text[sent.start_char:t.idx]))
+                    or (len(t.text) >= 2 and t.text.isupper())))
                 tok = {"s": t.idx, "e": t.idx + len(t.text), "l": t.lemma_.lower(),
                        "n": sid, "p": int(proper)}
                 toks.append(tok)
@@ -86,24 +108,34 @@ def analyze(paragraphs, dictionary=None):
     return sentences, tokens
 
 
-def build_candidates(paragraphs, tokens, sentences, known, ignore, refs_start):
+def build_candidates(paragraphs, tokens, sentences, known, ignore, refs_start, lexicon=None):
+    """lexicon: optional {lemma: is_ordinary_word} for lemmas found in the dictionary. Lemmas missing
+    from it are treated like names; ordinary words (ranked, written lowercase in the dictionary)
+    are never names just because they were capitalized here. Inner capitals (OpenAI) always are."""
     stats = {}
     for p in paragraphs:
         if refs_start is not None and p["id"] >= refs_start:
             continue
         for t in tokens.get(str(p["id"]), []):
             lemma = t["l"]
-            if len(lemma) < 2 or not lemma.isalpha() or lemma in known or lemma in ignore:
+            if (len(lemma) < 2 or not lemma.isalpha() or not lemma.isascii()
+                    or lemma in known or lemma in ignore):
                 continue
             s = stats.setdefault(lemma, {"lemma": lemma, "forms": set(), "count": 0,
-                                         "sentence": t["n"], "proper": True})
+                                         "sentence": t["n"], "caps": 0, "inner": 0})
             s["forms"].add(p["text"][t["s"]:t["e"]].lower())
             s["count"] += 1
-            if not t["p"]:
-                s["proper"] = False
+            s["caps"] += t["p"]
+            s["inner"] += int(bool(_INNER_CAP.search(p["text"][t["s"]:t["e"]])))
     words, proper = [], []
     for s in stats.values():
         item = {"lemma": s["lemma"], "forms": sorted(s["forms"]), "count": s["count"],
                 "sentence": s["sentence"]}
-        (proper if s["proper"] else words).append(item)
+        if lexicon is None:
+            name = s["caps"] * 2 > s["count"]
+        elif s["lemma"] not in lexicon:
+            name = True
+        else:
+            name = s["inner"] > 0 or (s["caps"] * 2 > s["count"] and not lexicon[s["lemma"]])
+        (proper if name else words).append(item)
     return {"words": words, "proper": proper}

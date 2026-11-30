@@ -50,3 +50,4 @@ details.hidden-words { margin-top: 24px; } details.hidden-words summary { cursor
 .calib-word { font-size: 40px; font-weight: 600; text-align:center; margin: 24px 0 8px; }
 .calib-actions { display:flex; gap:12px; justify-content:center; margin: 16px 0; }
 .calib-actions button { font-size: 18px; padding: 8px 28px; }
+.para.code { font-family: Consolas, "Courier New", monospace; white-space: pre-wrap; background:#f6f8fa; border:1px solid var(--line); border-radius:6px; padding:8px 12px; font-size:14px; }

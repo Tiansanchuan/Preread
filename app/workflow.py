@@ -26,8 +26,12 @@ def process_paragraphs(store, conn, slug, paragraphs, dictionary=None) -> None:
     store.write_json(slug, "doc.json", {"paragraphs": paragraphs, "refs_start": refs})
     store.write_json(slug, "sentences.json", sentences)
     store.write_json(slug, "tokens.json", tokens)
+    lexicon = None
+    if dictionary is not None and dictionary.available():
+        lemmas = {t["l"] for toks in tokens.values() for t in toks}
+        lexicon = {w: d["ordinary"] for w, d in dictionary.lookup_many(lemmas).items()}
     cands = textproc.build_candidates(paragraphs, tokens, sentences,
-                                      vocab.known_lemmas(conn), PAPER_IGNORE, refs)
+                                      vocab.known_lemmas(conn), PAPER_IGNORE, refs, lexicon)
     store.write_json(slug, "candidates.json", cands)
     store.set_stage(slug, "select")
 

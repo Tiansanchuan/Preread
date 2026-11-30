@@ -16,14 +16,29 @@ _LAYOUT_KIND = {"picture": "figure", "table": "table", "formula": "formula",
                 "caption": "caption", "section-header": "heading", "title": "heading"}
 
 
-def _clean(s: str) -> str:
+_FENCE = re.compile(r"^[ \t]*(```|~~~)[^\n]*\n(.*?)^[ \t]*\1[ \t]*$", re.M | re.S)
+_INLINE_CODE = re.compile(r"(`+)(.+?)\1")
+_LIST_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
+
+
+def _clean(s: str):
+    """Strip Markdown markup. Returns (text, code_spans): [[start, end], ...] of inline `code` in text."""
     s = unicodedata.normalize("NFKC", s)
     s = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", s)
     s = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", s)
     s = re.sub(r"^\s*#+\s*", "", s)
-    s = re.sub(r"(\*\*|__|`)", "", s)
+    s = re.sub(r"(\*\*|__)", "", s)
     s = re.sub(r"(?<!\w)[*_](\S[^*_]*?)[*_](?!\w)", r"\1", s)
-    return re.sub(r"\s+", " ", s).strip()
+    s = re.sub(r"\s+", " ", s).strip()
+    out, spans, pos = [], [], 0
+    for m in _INLINE_CODE.finditer(s):
+        out.append(s[pos:m.start()])
+        start = sum(map(len, out))
+        out.append(m.group(2))
+        spans.append([start, start + len(m.group(2))])
+        pos = m.end()
+    out.append(s[pos:])
+    return "".join(out).replace("`", ""), spans
 
 
 def _para(kind, text="", page=None, image=None):
@@ -34,19 +49,33 @@ def _finalize(paras):
     out = []
     for p in paras:
         if p["kind"] in ("text", "heading", "caption"):
-            p["text"] = _clean(p["text"])
+            p["text"], code = _clean(p["text"])
             if not p["text"]:
                 continue
+            if code:
+                p["code"] = code
             if p["kind"] == "text" and _CAPTION.match(p["text"]):
                 p["kind"] = "caption"
+        elif p["kind"] == "code" and not p["text"].strip():
+            continue
         p["id"] = len(out)
         out.append(p)
     return out
 
 
 def paragraphs_from_markdown(md: str):
+    paras, md, pos = [], md.replace("\r\n", "\n"), 0
+    for m in _FENCE.finditer(md):
+        paras += _md_blocks(md[pos:m.start()])
+        paras.append(_para("code", m.group(2).rstrip("\n")))
+        pos = m.end()
+    paras += _md_blocks(md[pos:])
+    return _finalize(paras)
+
+
+def _md_blocks(md: str):
     paras = []
-    for block in re.split(r"\n\s*\n", md.replace("\r\n", "\n")):
+    for block in re.split(r"\n\s*\n", md):
         lines = [l for l in block.strip().split("\n") if l.strip()]
         if not lines:
             continue
@@ -56,10 +85,14 @@ def paragraphs_from_markdown(md: str):
         if re.match(r"^#{1,6}\s+", lines[0]):
             paras.append(_para("heading", lines[0]))
             lines = lines[1:]
-        if lines:
-            body = " ".join(re.sub(r"^\s*(?:[-*+>]|\d+\.)\s+", "", l) for l in lines)
-            paras.append(_para("text", body))
-    return _finalize(paras)
+        items = []                      # each list item is its own paragraph; other lines join
+        for l in lines:
+            if _LIST_ITEM.match(l) or not items:
+                items.append([])
+            items[-1].append(_LIST_ITEM.sub("", l) if _LIST_ITEM.match(l) else re.sub(r"^\s*>\s*", "", l))
+        for item in items:
+            paras.append(_para("text", " ".join(x.strip() for x in item)))
+    return paras
 
 
 def _text_file(path: Path):

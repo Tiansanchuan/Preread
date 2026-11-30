@@ -14,6 +14,10 @@ def _int(v) -> int:
         return 0
 
 
+def _get(row, key, default=0):
+    return row[key] if key in row.keys() else default
+
+
 def _base(exchange: str) -> str:
     """ECDICT exchange field: '0:<lemma>' names the base form of an inflected entry."""
     for part in exchange.split("/"):
@@ -72,7 +76,11 @@ class Dictionary:
         return {"word": r["word"], "phonetic": r["phonetic"] or "",
                 "translation": r["translation"] or "",
                 "tags": [TAGS[t] for t in (r["tag"] or "").split() if t in TAGS],
-                "rank": r["frq"] or r["bnc"] or 0}
+                "rank": r["frq"] or r["bnc"] or 0,
+                "ordinary": bool((r["frq"] or r["bnc"]) and not _get(r, "cap"))}
+
+    def available(self) -> bool:
+        return self._c() is not None
 
     def lookup_many(self, words) -> dict:
         c = self._c()
