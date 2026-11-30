@@ -41,7 +41,7 @@ function speak(text) {
 }
 
 function nav(active) {
-  const links = [['/', '文章', 'index'], ['/review', '复习', 'review'], ['/vocab', '词库', 'vocab']];
+  const links = [['/', '文章', 'index'], ['/review', '复习', 'review'], ['/vocab', '词库', 'vocab'], ['/calibrate', '词汇测试', 'calibrate']];
   document.getElementById('nav').append(...links.map(([href, label, key]) =>
     el('a', { href, class: key === active ? 'on' : null }, label)));
 }

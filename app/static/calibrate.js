@@ -1,4 +1,4 @@
-nav('vocab');
+nav('calibrate');
 const box = document.getElementById('box');
 const summary = document.getElementById('summary');
 let busy = false;
