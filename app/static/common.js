@@ -31,10 +31,13 @@ function el(tag, attrs = {}, ...children) {
 }
 
 function speak(text) {
-  const u = new SpeechSynthesisUtterance(text);
-  u.lang = 'en-US';
-  speechSynthesis.cancel();
-  speechSynthesis.speak(u);
+  if (typeof window.speechSynthesis === 'undefined') return;
+  try {
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = 'en-US';
+    speechSynthesis.cancel();
+    speechSynthesis.speak(u);
+  } catch (_) {}
 }
 
 function nav(active) {

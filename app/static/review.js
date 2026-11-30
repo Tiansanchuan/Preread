@@ -1,5 +1,5 @@
 nav('review');
-let queue = [], cur = null, revealed = false;
+let queue = [], cur = null, revealed = false, busy = false;
 const box = document.getElementById('main');
 
 async function load() { queue = await api('/api/review/due'); next(); }
@@ -38,9 +38,14 @@ function reveal(card, show) {
 }
 
 async function rate(r) {
-  if (!cur || !revealed) return;
-  await api(`/api/review/${cur.id}`, { method: 'POST', body: { rating: r } });
-  next();
+  if (!cur || !revealed || busy) return;
+  busy = true;
+  try {
+    await api(`/api/review/${cur.id}`, { method: 'POST', body: { rating: r } });
+    next();
+  } finally {
+    busy = false;
+  }
 }
 
 document.addEventListener('keydown', (e) => {
