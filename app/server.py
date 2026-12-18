@@ -6,7 +6,8 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import calibrate, judgments, review, vocab, workflow
+from . import ai, calibrate, judgments, manual, review, vocab, workflow
+from .ai_step import AIStep, Busy
 from .articles import ArticleStore
 from .config import Settings
 from .db import connect
@@ -60,11 +61,33 @@ class RateIn(BaseModel):
     rating: int
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+class ManualIn(BaseModel):
+    text: str
+    meaning: str = ""
+    note: str = ""
+    sentence: str = ""
+    phrase: str = ""
+    phrase_meaning: str = ""
+
+
+class SentenceIn(BaseModel):
+    sentence: str
+    translation: str = ""
+
+
+class PhraseAddIn(BaseModel):
+    text: str
+    meaning: str = ""
+    sentence: str = ""
+
+
+def create_app(settings: Settings | None = None, ask=None) -> FastAPI:
+    """ask: the AI call (see ai.py). Without it, /prep does the AI step."""
     settings = settings or Settings()
     store = ArticleStore(settings.reading_dir)
     dictionary = Dictionary(settings.ecdict_path)
     app = FastAPI(title="vocab")
+    step = AIStep(store, settings.db_path, dictionary, ask) if ask else None
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
     def db():
@@ -73,6 +96,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def need(slug):
         if not store.exists(slug):
             raise HTTPException(404, "article not found")
+
+    def with_ai(meta):
+        return {**meta, "ai_on": bool(step), "ai_running": bool(step) and step.running(meta["slug"])}
 
     def entry_or_404(conn, entry_id):
         e = vocab.get_entry(conn, entry_id)
@@ -88,7 +114,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # ----- articles -----
     @app.get("/api/articles")
     def list_articles():
-        return store.list()
+        return [with_ai(m) for m in store.list()]
 
     @app.post("/api/articles")
     def upload(file: UploadFile = File(...)):
@@ -110,7 +136,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/articles/{slug}")
     def get_article(slug: str):
         need(slug)
-        return store.meta(slug)
+        return with_ai(store.meta(slug))
+
+    @app.post("/api/articles/{slug}/prep")
+    def run_ai_step(slug: str):
+        """Blocks until the AI step is done (about a minute)."""
+        need(slug)
+        if not step:
+            raise HTTPException(400, "没有找到 Claude Code，请运行 /prep")
+        try:
+            warnings = step.run(slug)
+        except Busy:
+            raise HTTPException(409, "这篇文章正在处理")
+        except ai.AIError as e:
+            raise HTTPException(502, str(e))
+        except (ValueError, KeyError, TypeError) as e:
+            raise HTTPException(502, f"返回的内容无法导入：{e}")
+        need(slug)
+        return {**with_ai(store.meta(slug)), "warnings": warnings}
 
     @app.delete("/api/articles/{slug}")
     def delete_article(slug: str):
@@ -312,10 +355,72 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return calibration(conn)
 
     @app.get("/api/vocab")
-    def vocab_list(q: str = "", type: str = "", state: str = "", offset: int = 0):
+    def vocab_list(q: str = "", type: str = "", state: str = "", offset: int = 0,
+                   date_from: str = "", date_to: str = "", source: str = "", tz: int = 0):
+        f = dict(q=q, type_=type or None, state=state or None, date_from=date_from,
+                 date_to=date_to, source=source, tz_minutes=tz)
         with db() as conn:
-            return {"items": vocab.search(conn, q=q, type_=type or None, state=state or None,
-                                          limit=50, offset=offset),
+            return {"items": vocab.search(conn, limit=50, offset=offset, **f),
+                    "days": vocab.day_counts(conn, **f) if offset == 0 else None,
                     "stats": vocab.stats(conn)}
+
+    @app.get("/api/vocab/sources")
+    def vocab_sources():
+        with db() as conn:
+            return manual.sources(conn)
+
+    # ----- manual adding / editing -----
+    @app.get("/api/lookup")
+    def lookup(q: str):
+        if not q.strip():
+            raise HTTPException(400, "请输入单词")
+        with db() as conn:
+            return manual.lookup(conn, dictionary, q)
+
+    @app.post("/api/manual")
+    def manual_add(body: ManualIn):
+        with db() as conn:
+            try:
+                eid = manual.add(conn, dictionary, body.text, body.meaning, body.note,
+                                 body.sentence, body.phrase, body.phrase_meaning)
+            except ValueError as e:
+                raise HTTPException(400, str(e))
+            return manual.lookup(conn, dictionary, vocab.display_text(conn, vocab.get_entry(conn, eid)))
+
+    @app.post("/api/entries/{entry_id}/sentences")
+    def add_sentence(entry_id: int, body: SentenceIn):
+        with db() as conn:
+            entry_or_404(conn, entry_id)
+            try:
+                manual.add_sentence(conn, entry_id, body.sentence, body.translation)
+            except ValueError as e:
+                raise HTTPException(400, str(e))
+        return {"ok": True}
+
+    @app.post("/api/entries/{entry_id}/phrases")
+    def add_word_phrase(entry_id: int, body: PhraseAddIn):
+        with db() as conn:
+            e = entry_or_404(conn, entry_id)
+            try:
+                manual.add_phrase(conn, dictionary, body.text, body.meaning, sentence=body.sentence,
+                                  word_id=e["id"] if e["type"] == "word" else None)
+            except ValueError as err:
+                raise HTTPException(400, str(err))
+        return {"ok": True}
+
+    @app.post("/api/occurrences/{occ_id}")
+    def edit_occurrence(occ_id: int, body: SentenceIn):
+        with db() as conn:
+            try:
+                manual.update_occurrence(conn, occ_id, body.sentence, body.translation)
+            except ValueError as e:
+                raise HTTPException(400, str(e))
+        return {"ok": True}
+
+    @app.delete("/api/occurrences/{occ_id}")
+    def delete_occurrence(occ_id: int):
+        with db() as conn:
+            manual.delete_occurrence(conn, occ_id)
+        return {"ok": True}
 
     return app

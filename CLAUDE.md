@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Preread: a local web app (FastAPI + SQLite + plain JS) for a Chinese speaker living in the US. Before reading an English text, it finds the words they don't know, teaches them, shows the text annotated, and schedules FSRS reviews, building a lifelong personal vocabulary. The full spec is `docs/design.md`; §3a covers the known-word model. UI copy is Chinese.
 
-**No paid AI API.** All AI work happens in the Claude Code command `/prep` (`.claude/commands/prep.md`). Claude writes JSON or Markdown files, and the CLI validates and imports them. Claude never writes `data/vocab.db` directly. Everything else, including word selection and the known-word model, is local computation.
+**No paid AI API.** The AI step runs on the owner's Claude plan, in one of two ways: the article page calls Claude Code headless (`ai_step.py`, `ai.py`), or the user runs the command `/prep` (`.claude/commands/prep.md`). Both follow the rules in `app/prompts/` and produce JSON or Markdown files that the same code validates and imports. **The AI is called only on a user action** (submitting the selection, or the button on the article page): never on startup, on a schedule, or as an automatic retry. Claude never writes `data/vocab.db` directly. Everything else, including word selection and the known-word model, is local computation.
 
 ## Commands
 
@@ -15,7 +15,7 @@ All commands use the venv interpreter (Windows paths):
 ```bash
 .venv/Scripts/python -m pytest                       # all tests (pytest.ini sets pythonpath and basetemp)
 .venv/Scripts/python -m pytest tests/test_workflow.py::test_candidate_tiers -v   # one test
-.venv/Scripts/python -m app.cli serve                # web app on http://127.0.0.1:8765 (--port N)
+.venv/Scripts/python -m app.cli serve                # web app on http://127.0.0.1:8765 (--port N, --no-ai)
 .venv/Scripts/python -m app.cli status               # what /prep must do (JSON)
 .venv/Scripts/python -m app.cli import <slug>        # validate + import reading/<slug>/prep.json
 .venv/Scripts/python -m app.cli backup <dest>        # safe DB copy while the server runs
@@ -36,7 +36,7 @@ Setup: `pip install -r requirements.txt`, then `python -m spacy download en_core
 2. **Tokenize and lemmatize** (`textproc.analyze`): spaCy, corrected by ECDICT through `refine_lemma`. ECDICT `exchange` data and spaCy both make mistakes; ambiguous cases resolve to the clearly more frequent base.
 3. **Build candidates** (`build_candidates`): drops code, paths and non-ASCII. Words split into two groups, `words` and `proper` (names). Lemmas missing from the dictionary count as names.
 4. **Select** (`workflow.candidates_view` / `submit_selection`, web UI): the user corrects the model's guesses.
-5. **Prep** (`/prep`): Claude writes `prep.json`. `import_prep` applies `lemma_fix` (renames), then `drop` (removes non-vocabulary words entirely), then validates the explanations.
+5. **Prep** (`AIStep.run` or `/prep`): Claude writes `prep.json`, with words and phrases/senses as separate calls (in one call the phrases get neglected). The same run fills `missing_meanings`. `import_prep` applies `lemma_fix` (renames), then `drop` (removes non-vocabulary words entirely), then validates the explanations.
 6. **Study and read pages:** `study_view` and `read_view`; "done reading" applies reading-encounter reviews.
 
 **Known-word model** (`known_model.py`, `judgments.py`, `calibrate.py`):
@@ -51,7 +51,9 @@ Setup: `pip install -r requirements.txt`, then `python -m spacy download en_core
 **DB** (`db.py`):
 - Integer IDs, **no foreign keys**. Application code deletes dependent rows itself (`vocab.delete_entry`).
 - Migrations run in `_migrate` on every connect and are gated by `PRAGMA user_version`.
-- Entry types are `word` / `phrase` / `sense`. States are `new` / `learning` / `known` / `ignored`. `review.start_learning` is the only way into `learning`; `vocab.set_state` refuses it.
+- Entry types are `word` / `phrase` / `sense`. States are `new` / `learning` / `known` / `noted` / `ignored`. `noted` ("不值得学" on the study page) is annotated in every article like `new`, but never reviewed or asked about again; it writes no judgment. `review.start_learning` is the only way into `learning`: the entry is due at once and has no FSRS card until its first review; `vocab.set_state` refuses it.
+
+**Manual adding** (`manual.py`, vocab page): look up a word/phrase (lemmatized), show the existing entry with editable sentences and phrases, or add it as `learning` with a `manual` judgment. Sentences go to `occurrences` with source `手动添加`; re-adding an entry resets its `created_at` to today. A meaning left empty is filled by the next prep through `missing_meanings`. The vocab list is grouped by local day of `created_at`.
 
 **Dictionary** (`dictionary.py`): `data/ecdict.db` is built from `data/ecdict.csv`. The `cap` column marks words that ECDICT lists only capitalized; `ranked_bases()` (the calibration pool) excludes them. If you change the schema, rebuild the dictionary.
 
@@ -61,4 +63,4 @@ Setup: `pip install -r requirements.txt`, then `python -m spacy download en_core
 
 - Keep the UI minimal: plain DOM helpers (`el`, `api`) from `app/static/common.js`, no framework.
 - Tests use real temporary ECDICT databases built from CSV via `tests/conftest.py::make_dict`, plus in-memory SQLite (the `conn` fixture) and a temporary `ArticleStore` (the `store` fixture).
-- When a `/prep` behavior changes, update `.claude/commands/prep.md` together with `prep_import.validate` and `workflow.import_prep`.
+- When a prep behavior changes, update `app/prompts/`, `ai.SCHEMAS` and `.claude/commands/prep.md` together with `prep_import.validate` and `workflow.import_prep`.

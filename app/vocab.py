@@ -65,7 +65,7 @@ def insert_words(conn, items, source) -> None:
 
 
 def set_state(conn, entry_id, state) -> None:
-    if state not in ("new", "known", "ignored"):
+    if state not in ("new", "known", "ignored", "noted"):
         raise ValueError(f"set_state cannot set {state!r}; use review.start_learning")
     with conn:
         conn.execute("UPDATE entries SET state=?, due=NULL, updated_at=? WHERE id=?",
@@ -156,8 +156,12 @@ def delete_entry(conn, entry_id) -> None:
             conn.execute("DELETE FROM review_log WHERE entry_id=?", (eid,))
 
 
-def search(conn, q="", type_=None, state=None, limit=50, offset=0):
-    sql, params = "SELECT * FROM entries WHERE 1=1", []
+def _tz(tz_minutes: int) -> str:
+    return f"{int(tz_minutes):+d} minutes"
+
+
+def _filters(q="", type_=None, state=None, date_from="", date_to="", source="", tz_minutes=0):
+    sql, params = " WHERE 1=1", []
     if q:
         sql += " AND text LIKE ?"
         params.append(q.lower() + "%")
@@ -167,12 +171,37 @@ def search(conn, q="", type_=None, state=None, limit=50, offset=0):
     if state:
         sql += " AND state=?"
         params.append(state)
-    sql += " ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?"
-    params += [limit, offset]
-    rows = [dict(r) for r in conn.execute(sql, params)]
+    if date_from:
+        sql += " AND date(created_at, ?) >= ?"
+        params += [_tz(tz_minutes), date_from]
+    if date_to:
+        sql += " AND date(created_at, ?) <= ?"
+        params += [_tz(tz_minutes), date_to]
+    if source:
+        sql += " AND id IN (SELECT entry_id FROM occurrences WHERE source=?)"
+        params.append(source)
+    return sql, params
+
+
+def search(conn, q="", type_=None, state=None, limit=50, offset=0,
+           date_from="", date_to="", source="", tz_minutes=0):
+    """Entries newest-added first. Dates are local days (`tz_minutes` = offset from UTC)."""
+    where, params = _filters(q, type_, state, date_from, date_to, source, tz_minutes)
+    sql = ("SELECT *, date(created_at, ?) AS day FROM entries" + where
+           + " ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?")
+    rows = [dict(r) for r in conn.execute(sql, [_tz(tz_minutes), *params, limit, offset])]
     for e in rows:
         e["display"] = display_text(conn, e)
+        occ = latest_sentence(conn, e["id"])
+        e["example"] = occ["sentence"] if occ else ""
+        e["source"] = occ["source"] if occ else ""
     return rows
+
+
+def day_counts(conn, q="", type_=None, state=None, date_from="", date_to="", source="", tz_minutes=0) -> dict:
+    where, params = _filters(q, type_, state, date_from, date_to, source, tz_minutes)
+    sql = "SELECT date(created_at, ?) AS day, COUNT(*) AS n FROM entries" + where + " GROUP BY day"
+    return {r["day"]: r["n"] for r in conn.execute(sql, [_tz(tz_minutes), *params])}
 
 
 def stats(conn) -> dict:

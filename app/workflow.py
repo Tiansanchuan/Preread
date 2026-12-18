@@ -106,7 +106,7 @@ def submit_selection(store, conn, slug, selected, proper_selected, shown=None) -
                           "sentence": sentences[c["sentence"]]["text"]})
     vocab.insert_words(conn, items, source)
     for lemma, row in vocab.word_rows(conn, chosen).items():
-        if row["state"] in ("known", "ignored"):
+        if row["state"] in ("known", "ignored", "noted"):
             vocab.set_state(conn, row["id"], "new")
     judgments.record(conn, judged, "select")
     store.write_json(slug, "selection.json", {"words": sorted(chosen)})
@@ -207,7 +207,7 @@ def fix_lemma(store, conn, slug, old, new) -> None:
                 conn.execute("UPDATE OR IGNORE forms SET entry_id=? WHERE entry_id=?", (e_new["id"], e_old["id"]))
                 conn.execute("UPDATE occurrences SET entry_id=? WHERE entry_id=?", (e_new["id"], e_old["id"]))
             vocab.delete_entry(conn, e_old["id"])
-            if e_new["state"] in ("known", "ignored"):
+            if e_new["state"] in ("known", "ignored", "noted"):
                 vocab.set_state(conn, e_new["id"], "new")  # selected as unknown in this article
         elif e_old:
             with conn:
@@ -461,6 +461,10 @@ def _page_no(p: Path) -> int:
     return int(m.group(1)) if m else 0
 
 
+def page_images(store, slug) -> list[Path]:
+    return sorted((store.path(slug) / "pages").glob("page-*"), key=_page_no)
+
+
 def status(store, conn) -> dict:
     arts = []
     for m in store.list():
@@ -468,7 +472,7 @@ def status(store, conn) -> dict:
         item = {"slug": slug, "title": m["title"], "stage": m["stage"], "todo": None}
         if m["stage"] == "needs_ocr":
             item["todo"] = "ocr"
-            item["images"] = [str(p) for p in sorted((d / "pages").glob("page-*"), key=_page_no)]
+            item["images"] = [str(p) for p in page_images(store, slug)]
             item["write_to"] = str(d / "ocr.md")
         elif m["stage"] == "needs_prep":
             item["todo"] = "prep"
@@ -576,7 +580,7 @@ def mark_word(store, conn, slug, lemma, sentence_id, action) -> int:
             eid = vocab.add_sense(conn, lemma, "new")
             if sentence:
                 vocab.add_occurrence(conn, eid, source, sentence)
-            review.start_learning(conn, eid, rating=review.AGAIN)
+            review.start_learning(conn, eid)
             _remember_local_sense(store, slug, eid, lemma, sentence_id)
             return eid
     eid = vocab.create_entry(conn, "word", lemma, "known")
@@ -587,7 +591,7 @@ def mark_word(store, conn, slug, lemma, sentence_id, action) -> int:
         if e["state"] == "learning":
             review.rate(conn, eid, review.AGAIN, kind="read")
         else:
-            review.start_learning(conn, eid, rating=review.AGAIN)
+            review.start_learning(conn, eid)
         if sentence:
             vocab.add_occurrence(conn, eid, source, sentence)
     elif action in ("known", "ignored"):
@@ -614,7 +618,7 @@ def add_user_phrase(store, conn, slug, para, start, end) -> int:
     sentence = _sentence_text(store.read_json(slug, "sentences.json"), toks[0]["n"])
     if sentence:
         vocab.add_occurrence(conn, eid, store.meta(slug)["title"], sentence)
-    review.start_learning(conn, eid, rating=review.AGAIN)
+    review.start_learning(conn, eid)
     return eid
 
 

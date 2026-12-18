@@ -47,7 +47,7 @@ def test_full_flow(tmp_path, monkeypatch):
     assert {e["display"] for e in v["items"]} >= {"mitigate", "risk"}
     assert c.post(f"/api/entries/{wid}/state", json={"state": "known"}).status_code == 200
     assert c.post(f"/api/entries/{wid}/meaning", json={"meaning": "减轻", "note": ""}).status_code == 200
-    assert c.get("/api/review/due").json() == []
+    assert {e["display"] for e in c.get("/api/review/due").json()} == {"risk", "figure out"}  # added today, due today
     assert c.post(f"/api/review/{wid}", json={"rating": 3}).status_code == 400
     assert c.delete(f"/api/entries/{wid}").status_code == 200
 
@@ -117,3 +117,29 @@ def test_study_known_and_drop_endpoints(tmp_path):
     assert study["dropped"] == ["mitigate"]
     assert c.post(f"/api/articles/{slug}/drop/mitigate/undo").status_code == 200
     assert c.post(f"/api/articles/{slug}/drop/zzz").status_code == 400
+
+
+def test_noted_word_is_annotated_but_never_reviewed(tmp_path):
+    from contextlib import closing
+    from app import judgments, vocab
+    from app.db import connect
+    settings = Settings(root=tmp_path)
+    c = TestClient(create_app(settings))
+
+    def upload(text):
+        return c.post("/api/articles", files={"file": ("a.txt", text, "text/plain")}).json()["slug"]
+    first = upload(b"We mitigate the risk.")
+    c.post(f"/api/articles/{first}/selection", json={"selected": ["mitigate"]})
+    with closing(connect(settings.db_path)) as conn:
+        wid, before = vocab.find(conn, "word", "mitigate")["id"], judgments.all(conn)
+    assert c.post(f"/api/entries/{wid}/state", json={"state": "noted"}).json()["state"] == "noted"
+    with closing(connect(settings.db_path)) as conn:
+        assert judgments.all(conn) == before
+
+    second = upload(b"They mitigate the damage.")
+    cands = c.get(f"/api/articles/{second}/candidates").json()
+    assert "mitigate" not in {w["lemma"] for g in ("words", "hidden", "proper") for w in cands[g]}
+    assert c.get(f"/api/articles/{second}/read").json()["states"]["mitigate"]["state"] == "noted"
+    assert c.post(f"/api/articles/{second}/done").json() == {"reviewed": 0}
+    assert c.get("/api/review/due").json() == []
+    assert [w["text"] for w in c.get("/api/vocab?state=noted").json()["items"]] == ["mitigate"]

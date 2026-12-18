@@ -1,7 +1,7 @@
 nav('index');
 const STAGE_ZH = {
-  new: '处理中', needs_ocr: '待识别文字（在 Claude Code 运行 /prep）', select: '待选词',
-  needs_prep: '待讲解（在 Claude Code 运行 /prep）', study: '可预习 / 阅读',
+  new: '处理中', needs_ocr: '待识别文字', select: '待选词',
+  needs_prep: '待讲解', study: '可预习 / 阅读',
 };
 
 async function load() {
@@ -13,7 +13,7 @@ async function load() {
     list.append(el('div', { class: 'card' },
       el('div', { class: 'head' },
         el('a', { href: `/article?slug=${a.slug}`, class: 'word' }, a.title),
-        el('span', { class: 'badge' }, STAGE_ZH[a.stage] || a.stage),
+        el('span', { class: 'badge' }, a.ai_running ? '正在处理…' : STAGE_ZH[a.stage] || a.stage),
         a.finished ? el('span', { class: 'badge' }, '已读完') : null,
         el('span', { style: 'flex:1' }),
         el('button', { onclick: async () => {

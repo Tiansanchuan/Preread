@@ -1,5 +1,6 @@
 import argparse
 import json
+import shutil
 import sqlite3
 import sys
 from contextlib import closing
@@ -28,14 +29,18 @@ def main(argv=None) -> int:
     sub.add_parser("backup", help="safely copy vocab.db to <dest>").add_argument("dest")
     sv = sub.add_parser("serve", help="run the web app")
     sv.add_argument("--port", type=int, default=8765)
+    sv.add_argument("--no-ai", action="store_true", help="leave the AI step to /prep")
     args = p.parse_args(argv)
 
     settings = Settings()
     if args.cmd == "serve":
         import uvicorn
+        from .ai import ask_claude
         from .server import create_app
+        ask = ask_claude if not args.no_ai and shutil.which("claude") else None
+        print("AI step: " + ("from the article page, on the Claude plan" if ask else "run /prep in Claude Code"))
         print(f"open http://127.0.0.1:{args.port}")
-        uvicorn.run(create_app(settings), host="127.0.0.1", port=args.port)
+        uvicorn.run(create_app(settings, ask), host="127.0.0.1", port=args.port)
         return 0
 
     if args.cmd == "backup":

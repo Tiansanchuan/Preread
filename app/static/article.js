@@ -19,7 +19,7 @@ async function load() {
     b.onclick = () => { tab = b.dataset.tab; sessionStorage.setItem('tab:' + slug, tab); load(); };
   });
   if (meta.stage === 'select') return renderSelect();
-  if (meta.stage === 'needs_ocr' || meta.stage === 'needs_prep') return renderWaiting(meta.stage);
+  if (meta.stage === 'needs_ocr' || meta.stage === 'needs_prep') return renderWaiting(meta);
   if (meta.stage === 'study') return tab === 'read' ? renderRead() : renderStudy();
   main.textContent = '处理中…';
 }
@@ -56,7 +56,8 @@ async function renderSelect() {
     if (!confirm(`你标了 ${picked.size} 个生词，它们会进入学习。\n列表里其余 ${known} 个词记为"会了"，以后不再问你。\n` +
       `另外 ${skipped} 个常见词这次不记录（程序推测你认识）。\n确定提交？`)) return;
     await api(`/api/articles/${slug}/selection`, { method: 'POST', body: { selected, proper_selected, shown: [...words] } });
-    load();
+    const meta = await api(`/api/articles/${slug}`);
+    if (meta.ai_on) runAI(meta); else load();
   };
   const viewBtn = el('button', { onclick: () => { view = view === 'article' ? 'list' : 'article'; draw(); window.scrollTo(0, 0); } });
   const submitBtn = () => el('button', { class: 'primary', onclick: submit }, '提交：标红的是生词，其余都会');
@@ -103,16 +104,40 @@ async function renderSelect() {
   const calib = c.model.n < 30 ? el('p', { class: 'hint' },
     '程序对你的词汇量还不太了解，推测可能不准。', el('a', { href: '/calibrate' }, '先做个词汇测试'), '（几分钟，随时可以停）会准很多。') : null;
   main.append(el('div', { class: 'select-bar' }, help, counter, submitBtn(), viewBtn), calib, body,
-    el('p', { class: 'hint' }, '提交后：标红的词进入学习，在 Claude Code 运行 /prep 生成讲解；列表里没标的词记为"会了"。标错了也没关系，阅读时点任何词都能改。'),
+    el('p', { class: 'hint' }, '提交后：标红的词进入学习，接着生成讲解（约一分钟）；列表里没标的词记为"会了"。标错了也没关系，阅读时点任何词都能改。'),
     el('p', { class: 'actions' }, submitBtn()));
   draw();
 }
 
-function renderWaiting(stage) {
-  main.innerHTML = '';
-  main.append(el('div', { class: 'card' },
-    el('p', {}, `请在 Claude Code 中运行 /prep（${stage === 'needs_ocr' ? '识别图片文字' : '生成生词讲解、短语和熟词僻义'}）。`),
-    el('button', { class: 'primary', onclick: load }, '完成了，刷新')));
+// The AI step runs only from here: right after the selection is submitted, or with the button.
+function renderWaiting(meta, error) {
+  const ocr = meta.stage === 'needs_ocr';
+  const what = ocr ? '识别图片文字' : '生成生词讲解、短语和熟词僻义';
+  if (meta.ai_running) {
+    main.replaceChildren(el('div', { class: 'card' }, el('p', {}, `Claude 正在${what}，大约一分钟…`)));
+    setTimeout(load, 3000);
+  } else if (meta.ai_on) {
+    main.replaceChildren(el('div', { class: 'card' },
+      error ? el('p', {}, `没有完成：${error}`) : null,
+      el('p', { class: 'hint' }, `下一步由 Claude ${what}，会用掉一些订阅额度。`),
+      el('button', { class: 'primary', onclick: () => runAI(meta) }, error ? '重试' : ocr ? '识别文字' : '生成讲解')));
+  } else {
+    main.replaceChildren(el('div', { class: 'card' },
+      el('p', {}, `请在 Claude Code 中运行 /prep（${what}）。`),
+      el('button', { class: 'primary', onclick: load }, '完成了，刷新')));
+  }
+}
+
+async function runAI(meta) {
+  main.replaceChildren(el('div', { class: 'card' },
+    el('p', {}, meta.stage === 'needs_ocr' ? 'Claude 正在识别图片文字…' : 'Claude 正在生成讲解，大约一分钟，完成后会自动打开…')));
+  try {
+    await api(`/api/articles/${slug}/prep`, { method: 'POST', quiet: true });
+  } catch (e) {
+    const now = await api(`/api/articles/${slug}`);
+    if (!now.ai_running && now.stage === meta.stage) return renderWaiting(now, e.message);
+  }
+  load();
 }
 
 // ---------- study ----------
@@ -129,7 +154,7 @@ async function renderStudy() {
     fresh.length ? el('button', { style: 'margin-left:12px', onclick: async () => {
       for (const w of fresh) await api(`/api/entries/${w.id}/study`, { method: 'POST' });
       renderStudy();
-    } }, `全部标为学过（${fresh.length}）`) : null));
+    } }, `全部进入复习（${fresh.length}）`) : null));
   main.append(el('h2', {}, `生词（${d.words.length}）`), ...d.words.map((w) => wordCard(w, showNote)));
   if (d.dropped.length) main.append(el('p', { class: 'hint' }, '已排除（名称、代码等，不进复习，也不算会了）：',
     ...d.dropped.map((l) => el('span', { class: 'chip' }, l, ' ', el('button', { class: 'link', onclick: async () => {
@@ -137,7 +162,7 @@ async function renderStudy() {
     } }, '撤销')))));
   if (d.learning.length) {
     main.append(el('h2', {}, `正在学的词（本文里又出现了，${d.learning.length}）`),
-      el('p', { class: 'hint' }, '之前文章里学过、还在复习中的词。读完点"读完了"会记一次阅读复习。'));
+      el('p', { class: 'hint' }, '之前加入、还在复习中的词。读完点"读完了"会记一次阅读复习。'));
     main.append(...d.learning.map((x) => el('div', { class: 'card compact' },
       el('div', { class: 'head' },
         el('b', { class: 'word' }, x.text),
@@ -175,7 +200,7 @@ function wordCard(w, showNote) {
       el('b', { class: 'word' }, w.text),
       w.phonetic ? el('span', { class: 'phon' }, `/${w.phonetic}/`) : null,
       el('button', { onclick: () => speak(w.text) }, '🔊'),
-      w.state === 'learning' ? el('span', { class: 'badge st-learning' }, '✓ 已学，进入复习') : null),
+      w.state === 'learning' ? el('span', { class: 'badge st-learning' }, '✓ 已进入复习') : null),
     el('div', { class: 'meaning' }, w.meaning || '（暂无讲解）'),
     w.example ? exampleNode(w.example, w.marks) : null,
     w.example_zh ? el('div', { class: 'ex-zh' }, w.example_zh) : null,
@@ -184,16 +209,20 @@ function wordCard(w, showNote) {
     w.state === 'new' ? el('div', { class: 'actions' },
       el('button', { class: 'primary', onclick: async () => {
         await api(`/api/entries/${w.id}/study`, { method: 'POST' }); renderStudy();
-      } }, '学过了'),
+      } }, '进入复习'),
       el('button', { title: '记为"会了"，不进复习', onclick: async () => {
         await api(`/api/entries/${w.id}/state`, { method: 'POST', body: { state: 'known' } }); renderStudy();
       } }, '我本来就会'),
+      el('button', { title: '不进复习，也不算会了；以后的文章里照样标注', onclick: async () => {
+        await api(`/api/entries/${w.id}/state`, { method: 'POST', body: { state: 'noted' } }); renderStudy();
+      } }, '不值得学'),
       el('button', { title: '命令、代码、软件名等：不进复习，也不记为会了', onclick: async () => {
         await api(`/api/articles/${slug}/drop/${encodeURIComponent(w.text)}`, { method: 'POST' }); renderStudy();
       } }, '不是生词（名称/代码）'))
       : w.state === 'learning' ? el('div', { class: 'actions' },
         undoBtn(() => api(`/api/entries/${w.id}/unstudy`, { method: 'POST' })))
-      : w.state === 'known' ? el('div', { class: 'actions' }, el('span', { class: 'badge' }, '已标为会了'),
+      : w.state === 'known' || w.state === 'noted' ? el('div', { class: 'actions' },
+        el('span', { class: 'badge' }, w.state === 'known' ? '已标为会了' : '不进复习，阅读时照样标注'),
         undoBtn(() => api(`/api/entries/${w.id}/state`, { method: 'POST', body: { state: 'new' } }))) : null);
 }
 
@@ -248,7 +277,7 @@ function renderTokens(node, p, toks, states, phrases, senses) {
     const ph = phrases.filter((x) => t.s >= x.s && t.e <= x.e);
     const se = senses.find((x) => x.s === t.s);
     const cls = ['tok'];
-    if (st && (st.state === 'new' || st.state === 'learning')) cls.push('st-' + st.state);
+    if (st && ['new', 'learning', 'noted'].includes(st.state)) cls.push('st-' + st.state);
     if (ph.length) cls.push('in-phrase');
     if (se) cls.push('sense');
     const span = el('span', { class: cls.join(' '), 'data-s': t.s, 'data-e': t.e }, text.slice(t.s, t.e));

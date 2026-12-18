@@ -28,14 +28,21 @@ def _apply(conn, entry, card, rating, kind, now) -> dict:
     return {"id": entry["id"], "state": state, "due": due}
 
 
-def start_learning(conn, entry_id, rating=GOOD, now=None) -> dict:
+def start_learning(conn, entry_id, now=None) -> dict:
+    """Due at once, with no FSRS rating: reading an explanation is not recall, so the first
+    review (the same day) is what sets the interval."""
     now = _now(now)
     e = vocab.get_entry(conn, entry_id)
     if e is None:
         raise KeyError(entry_id)
     if e["state"] == "learning":
         return {"id": e["id"], "state": e["state"], "due": e["due"]}
-    return _apply(conn, e, Card(due=now), rating, "study", now)
+    ts = now_iso(now)
+    with conn:
+        conn.execute("UPDATE entries SET state='learning', fsrs_card=NULL, due=?, updated_at=? WHERE id=?",
+                     (ts, ts, entry_id))
+        conn.execute("INSERT INTO review_log(entry_id,rating,kind,reviewed_at) VALUES (?,0,'study',?)", (entry_id, ts))
+    return {"id": entry_id, "state": "learning", "due": ts}
 
 
 def undo_study(conn, entry_id) -> None:

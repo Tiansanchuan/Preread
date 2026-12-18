@@ -6,12 +6,23 @@
   <h1>词库</h1>
   <p class="hint" id="stats"></p>
   <p><a href="/calibrate">词汇测试</a>：让程序更准地推测你认识哪些词，随时可以做，做多少都行。</p>
-  <div class="card">
+  <div class="card" id="add-card">
+    <div class="head">
+      <input id="w" placeholder="输入单词或短语，先查查以前有没有" style="flex:1">
+      <button id="look" class="primary">查一查</button>
+    </div>
+    <div id="result"></div>
+  </div>
+  <div class="card filters">
     <input id="q" placeholder="搜索（前缀）">
     <select id="type"><option value="">全部类型</option><option value="word">单词</option><option value="phrase">短语</option><option value="sense">义项</option></select>
-    <select id="state"><option value="">全部状态</option><option value="new">新词</option><option value="learning">正在学</option><option value="known">会了</option><option value="ignored">忽略</option></select>
+    <select id="state"><option value="">全部状态</option><option value="new">新词</option><option value="learning">正在学</option><option value="known">会了</option><option value="noted">不复习</option><option value="ignored">忽略</option></select>
+    <select id="source"><option value="">全部来源</option></select>
+    <span class="nowrap">添加日期 <input type="date" id="from"> 至 <input type="date" id="to"></span>
+    <button id="today">今天</button>
+    <button id="clear">清除筛选</button>
   </div>
-  <table><thead><tr><th>词条</th><th>类型</th><th>状态</th><th>释义（点击编辑）</th><th></th></tr></thead><tbody id="rows"></tbody></table>
+  <div id="list"></div>
   <button id="more" hidden>加载更多</button>
 </main>
 <script src="/static/common.js"></script><script src="/static/vocab.js"></script>

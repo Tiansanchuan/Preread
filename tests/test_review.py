@@ -12,18 +12,33 @@ def _due(conn, i):
     return datetime.fromisoformat(vocab.get_entry(conn, i)["due"])
 
 
-def test_start_learning_good_and_again(conn):
+def test_start_learning_is_due_the_same_day(conn):
     a = vocab.create_entry(conn, "word", "alpha", "new")
     b = vocab.create_entry(conn, "word", "beta", "known")
     review.start_learning(conn, a, now=T0)
-    review.start_learning(conn, b, rating=review.AGAIN, now=T0)
+    review.start_learning(conn, b, now=T0)
     assert vocab.get_entry(conn, a)["state"] == "learning"
-    assert _due(conn, a) - T0 == timedelta(days=2)
-    assert _due(conn, b) - T0 == timedelta(days=1)
+    assert [e["id"] for e in review.due_entries(conn, now=T0)] == [a, b]
     before = vocab.get_entry(conn, a)["due"]
     review.start_learning(conn, a, now=T0 + timedelta(hours=1))
     assert vocab.get_entry(conn, a)["due"] == before
     assert conn.execute("SELECT COUNT(*) FROM review_log").fetchone()[0] == 2
+    # the first review sets the interval
+    review.rate(conn, a, review.GOOD, now=T0)
+    review.rate(conn, b, review.AGAIN, now=T0)
+    assert _due(conn, a) - T0 == timedelta(days=2)
+    assert _due(conn, b) - T0 == timedelta(days=1)
+
+
+def test_relearning_a_graduated_word_starts_over(conn):
+    a = vocab.create_entry(conn, "word", "alpha", "new")
+    review.start_learning(conn, a, now=T0)
+    while vocab.get_entry(conn, a)["state"] == "learning":
+        review.rate(conn, a, review.GOOD, now=_due(conn, a))
+    later = T0 + timedelta(days=100)
+    review.start_learning(conn, a, now=later)
+    review.rate(conn, a, review.GOOD, now=later)
+    assert _due(conn, a) - later == timedelta(days=2)
 
 
 def test_rate_requires_learning(conn):
@@ -54,7 +69,7 @@ def test_due_entries_order_and_limit(conn):
         ids.append(i)
     later = T0 + timedelta(days=5)
     assert [e["id"] for e in review.due_entries(conn, limit=2, now=later)] == ids[:2]
-    assert review.due_entries(conn, now=T0) == []
+    assert review.due_entries(conn, now=T0 - timedelta(hours=1)) == []
 
 
 def test_apply_encounters(conn):
