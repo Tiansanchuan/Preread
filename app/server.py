@@ -6,7 +6,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import ai, calibrate, judgments, manual, review, vocab, workflow
+from . import ai, auth, calibrate, judgments, manual, review, vocab, workflow
 from .ai_step import AIStep, Busy
 from .articles import ArticleStore
 from .config import Settings
@@ -88,6 +88,8 @@ def create_app(settings: Settings | None = None, ask=None) -> FastAPI:
     dictionary = Dictionary(settings.ecdict_path)
     app = FastAPI(title="vocab")
     step = AIStep(store, settings.db_path, dictionary, ask) if ask else None
+    if settings.auth_path.exists():
+        auth.install(app, auth.Auth(settings.auth_path), STATIC / "login.html")
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
     def db():

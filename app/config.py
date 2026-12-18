@@ -30,6 +30,10 @@ class Settings:
         return self.data_dir / "vocab.db"
 
     @property
+    def auth_path(self) -> Path:
+        return self.data_dir / "auth.json"
+
+    @property
     def ecdict_path(self) -> Path:
         return self.data_dir / "ecdict.db"
 

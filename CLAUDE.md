@@ -19,6 +19,7 @@ All commands use the venv interpreter (Windows paths):
 .venv/Scripts/python -m app.cli status               # what /prep must do (JSON)
 .venv/Scripts/python -m app.cli import <slug>        # validate + import reading/<slug>/prep.json
 .venv/Scripts/python -m app.cli backup <dest>        # safe DB copy while the server runs
+.venv/Scripts/python -m app.cli set-password         # turn on the login (data/auth.json); then restart
 .venv/Scripts/python scripts/build_ecdict.py         # download ECDICT and build data/ecdict.db
 ```
 
@@ -56,6 +57,8 @@ Setup: `pip install -r requirements.txt`, then `python -m spacy download en_core
 **Manual adding** (`manual.py`, vocab page): look up a word/phrase (lemmatized), show the existing entry with editable sentences and phrases, or add it as `learning` with a `manual` judgment. Sentences go to `occurrences` with source `手动添加`; re-adding an entry resets its `created_at` to today. A meaning left empty is filled by the next prep through `missing_meanings`. The vocab list is grouped by local day of `created_at`.
 
 **Dictionary** (`dictionary.py`): `data/ecdict.db` is built from `data/ecdict.csv`. The `cap` column marks words that ECDICT lists only capitalized; `ranked_bases()` (the calibration pool) excludes them. If you change the schema, rebuild the dictionary.
+
+**Login** (`auth.py`): one password, off while `data/auth.json` is missing (local use). When on, every path except `/login` and `/static/` needs the signed session cookie. A public server must run `serve --require-login` behind an HTTPS reverse proxy on the same machine; the app itself listens on 127.0.0.1 only.
 
 **Concurrency:** `ArticleStore.lock` is a process-wide `RLock`. Read-modify-write of an article's JSON files (selection, study state) must hold it.
 

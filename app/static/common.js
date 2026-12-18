@@ -8,6 +8,10 @@ async function api(path, opts = {}) {
     init.headers = { 'Content-Type': 'application/json' };
   }
   const r = await fetch(path, init);
+  if (r.status === 401 && location.pathname !== '/login') {
+    location.href = '/login?next=' + encodeURIComponent(location.pathname + location.search);
+    throw new Error('请先登录');
+  }
   if (!r.ok) {
     let msg = await r.text();
     try { msg = JSON.parse(msg).detail || msg; } catch (_) {}

@@ -1,4 +1,5 @@
 import argparse
+import getpass
 import json
 import shutil
 import sqlite3
@@ -30,10 +31,29 @@ def main(argv=None) -> int:
     sv = sub.add_parser("serve", help="run the web app")
     sv.add_argument("--port", type=int, default=8765)
     sv.add_argument("--no-ai", action="store_true", help="leave the AI step to /prep")
+    sv.add_argument("--require-login", action="store_true", help="refuse to start without a password (public server)")
+    sub.add_parser("set-password", help="turn on the login, or change the password; restart the server after")
     args = p.parse_args(argv)
 
     settings = Settings()
+    if args.cmd == "set-password":
+        from .auth import set_password
+        password = getpass.getpass("New password: ")
+        if password != getpass.getpass("Again: "):
+            print("ERROR: the passwords differ")
+            return 1
+        try:
+            set_password(settings.auth_path, password)
+        except ValueError as e:
+            print(f"ERROR: {e}")
+            return 1
+        print("ok: restart the server; every device must sign in again")
+        return 0
+
     if args.cmd == "serve":
+        if args.require_login and not settings.auth_path.exists():
+            print("ERROR: no password yet; run `python -m app.cli set-password` first")
+            return 1
         import uvicorn
         from .ai import ask_claude
         from .server import create_app
