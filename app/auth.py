@@ -47,16 +47,16 @@ class Auth:
         self._failures: dict[str, list[float]] = {}
         self._lock = threading.Lock()
 
-    def _sign(self, expires: str) -> str:
+    def sign(self, expires: str) -> str:
         return hmac.new(self._secret, expires.encode(), "sha256").hexdigest()
 
     def new_session(self) -> str:
         expires = str(int(time.time()) + SESSION_SECONDS)
-        return f"{expires}.{self._sign(expires)}"
+        return f"{expires}.{self.sign(expires)}"
 
     def valid_session(self, token: str) -> bool:
         expires, _, sig = token.partition(".")
-        return (hmac.compare_digest(sig.encode(), self._sign(expires).encode())
+        return (hmac.compare_digest(sig.encode(), self.sign(expires).encode())
                 and int(expires) > time.time())
 
     def check(self, password: str, client: str) -> bool:
@@ -74,15 +74,21 @@ class Auth:
             return False
 
 
-def install(app: FastAPI, auth: Auth, login_page: Path) -> None:
+def install(app: FastAPI, auth: Auth, login_page: Path, oauth=None) -> None:
+    """oauth: guards /mcp with its own tokens (oauth.OAuth); without it /mcp is like any other path."""
+    from .oauth import PUBLIC
+
     @app.middleware("http")
     async def guard(request: Request, call_next):
         path = request.url.path
+        if oauth and path == "/mcp":
+            return oauth.refuse(request) or await call_next(request)
         origin = request.headers.get("origin")
         if (request.method not in ("GET", "HEAD") and origin
                 and urlsplit(origin).netloc != request.headers.get("host")):
             return JSONResponse({"detail": "cross-site request refused"}, 403)
         if (path == "/login" or path.startswith("/static/")
+                or (oauth and (path in PUBLIC or path.startswith("/.well-known/")))
                 or auth.valid_session(request.cookies.get(COOKIE, ""))):
             return await call_next(request)
         if path.startswith("/api/") or request.method != "GET":

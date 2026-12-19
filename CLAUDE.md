@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Preread: a local web app (FastAPI + SQLite + plain JS) for a Chinese speaker living in the US. Before reading an English text, it finds the words they don't know, teaches them, shows the text annotated, and schedules FSRS reviews, building a lifelong personal vocabulary. The full spec is `docs/design.md`; §3a covers the known-word model. UI copy is Chinese.
 
-**No paid AI API.** The AI step runs on the owner's Claude plan, in one of two ways: the article page calls Claude Code headless (`ai_step.py`, `ai.py`), or the user runs the command `/prep` (`.claude/commands/prep.md`). Both follow the rules in `app/prompts/` and produce JSON or Markdown files that the same code validates and imports. **The AI is called only on a user action** (submitting the selection, or the button on the article page): never on startup, on a schedule, or as an automatic retry. Claude never writes `data/vocab.db` directly. Everything else, including word selection and the known-word model, is local computation.
+**No paid AI API.** The AI step runs on the owner's subscriptions, in one of two ways: the article page calls ChatGPT (default) or Claude Code headless (`ai_step.py`, `providers.py`), or the user runs the command `/prep` (`.claude/commands/prep.md`). Both follow the rules in `app/prompts/` and produce JSON or Markdown files that the same code validates and imports. **The AI is called only on a user action** (submitting the selection, or the button on the article page): never on startup, on a schedule, or as an automatic retry; a failure never switches to the other provider. Claude never writes `data/vocab.db` directly. Everything else, including word selection and the known-word model, is local computation.
 
 ## Commands
 
@@ -15,7 +15,7 @@ All commands use the venv interpreter (Windows paths):
 ```bash
 .venv/Scripts/python -m pytest                       # all tests (pytest.ini sets pythonpath and basetemp)
 .venv/Scripts/python -m pytest tests/test_workflow.py::test_candidate_tiers -v   # one test
-.venv/Scripts/python -m app.cli serve                # web app on http://127.0.0.1:8765 (--port N, --no-ai)
+.venv/Scripts/python -m app.cli serve                # web app on http://127.0.0.1:8765 (--port N, --no-ai, --mcp [HOST])
 .venv/Scripts/python -m app.cli status               # what /prep must do (JSON)
 .venv/Scripts/python -m app.cli import <slug>        # validate + import reading/<slug>/prep.json
 .venv/Scripts/python -m app.cli backup <dest>        # safe DB copy while the server runs
@@ -58,7 +58,13 @@ Setup: `pip install -r requirements.txt`, then `python -m spacy download en_core
 
 **Dictionary** (`dictionary.py`): `data/ecdict.db` is built from `data/ecdict.csv`. The `cap` column marks words that ECDICT lists only capitalized; `ranked_bases()` (the calibration pool) excludes them. If you change the schema, rebuild the dictionary.
 
-**Login** (`auth.py`): one password, off while `data/auth.json` is missing (local use). When on, every path except `/login` and `/static/` needs the signed session cookie. A public server must run `serve --require-login` behind an HTTPS reverse proxy on the same machine; the app itself listens on 127.0.0.1 only.
+**Login** (`auth.py`): one password, off while `data/auth.json` is missing (local use). When on, every path except `/login`, `/static/` and the MCP/OAuth paths below needs the signed session cookie. A public server must run `serve --require-login` behind an HTTPS reverse proxy on the same machine; the app itself listens on 127.0.0.1 only.
+
+**MCP** (`mcp_server.py`, off unless `serve --mcp`): three tools for the user's ChatGPT on `/mcp`, in the same process: `get_due_words`, `rate_review` (refuses a word that is not due, so a retry counts once) and `add_word` (looks up first; an existing entry is returned unchanged, unlike the vocab page). `--mcp HOST` serves it as `https://HOST/mcp` and needs a password; plain `--mcp` is for this computer.
+
+**OAuth** (`oauth.py`, on when both the login and `--mcp` are on): `/mcp` takes only its own bearer tokens, never the web cookie. ChatGPT is the only client, recognised by its fixed client ID and callback (public client, PKCE, nothing registered or fetched); the web password is the consent. Tokens are signed with the secret in `data/auth.json` and not stored, so a new password plus a restart cancels them.
+
+**AI providers** (`providers.py`, settings page `/settings`): the choice of provider and model is in `data/ai.json`. ChatGPT (`chatgpt.py`) uses "Sign in with ChatGPT": direct HTTPS calls to `api.openai.com/v1/responses` billed to the plan, no API key and no Codex. Its tokens are in `data/chatgpt.json`; the refresh token rotates, so never copy that file to a second machine or a second `VOCAB_HOME`: sign in on each. OpenAI returns the browser to `127.0.0.1`, so on a server the user pastes the callback address into the settings page. Claude uses the Claude Code sign-in of the computer the app runs on.
 
 **Concurrency:** `ArticleStore.lock` is a process-wide `RLock`. Read-modify-write of an article's JSON files (selection, study state) must hold it.
 

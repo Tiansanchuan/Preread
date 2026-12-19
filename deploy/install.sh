@@ -68,7 +68,7 @@ StartLimitIntervalSec=0
 User=preread
 WorkingDirectory=$CODE
 Environment=VOCAB_HOME=$HOME_DIR TZ=$TZ PYTHONUNBUFFERED=1
-ExecStart=$CODE/.venv/bin/python -m app.cli serve --require-login
+ExecStart=$CODE/.venv/bin/python -m app.cli serve --require-login --mcp $SITE
 Restart=always
 RestartSec=5
 NoNewPrivileges=true

@@ -104,7 +104,7 @@ async function renderSelect() {
   const calib = c.model.n < 30 ? el('p', { class: 'hint' },
     '程序对你的词汇量还不太了解，推测可能不准。', el('a', { href: '/calibrate' }, '先做个词汇测试'), '（几分钟，随时可以停）会准很多。') : null;
   main.append(el('div', { class: 'select-bar' }, help, counter, submitBtn(), viewBtn), calib, body,
-    el('p', { class: 'hint' }, '提交后：标红的词进入学习，接着生成讲解（约一分钟）；列表里没标的词记为"会了"。标错了也没关系，阅读时点任何词都能改。'),
+    el('p', { class: 'hint' }, '提交后：标红的词进入学习，接着生成讲解（一到几分钟）；列表里没标的词记为"会了"。标错了也没关系，阅读时点任何词都能改。'),
     el('p', { class: 'actions' }, submitBtn()));
   draw();
 }
@@ -114,12 +114,12 @@ function renderWaiting(meta, error) {
   const ocr = meta.stage === 'needs_ocr';
   const what = ocr ? '识别图片文字' : '生成生词讲解、短语和熟词僻义';
   if (meta.ai_running) {
-    main.replaceChildren(el('div', { class: 'card' }, el('p', {}, `Claude 正在${what}，大约一分钟…`)));
+    main.replaceChildren(el('div', { class: 'card' }, el('p', {}, `AI 正在${what}，短文约一分钟，长文要几分钟…`)));
     setTimeout(load, 3000);
   } else if (meta.ai_on) {
     main.replaceChildren(el('div', { class: 'card' },
       error ? el('p', {}, `没有完成：${error}`) : null,
-      el('p', { class: 'hint' }, `下一步由 Claude ${what}，会用掉一些订阅额度。`),
+      el('p', { class: 'hint' }, `下一步由 AI ${what}，会用掉一些订阅额度。`, el('a', { href: '/settings' }, '换 AI 或登录')),
       el('button', { class: 'primary', onclick: () => runAI(meta) }, error ? '重试' : ocr ? '识别文字' : '生成讲解')));
   } else {
     main.replaceChildren(el('div', { class: 'card' },
@@ -130,7 +130,7 @@ function renderWaiting(meta, error) {
 
 async function runAI(meta) {
   main.replaceChildren(el('div', { class: 'card' },
-    el('p', {}, meta.stage === 'needs_ocr' ? 'Claude 正在识别图片文字…' : 'Claude 正在生成讲解，大约一分钟，完成后会自动打开…')));
+    el('p', {}, meta.stage === 'needs_ocr' ? 'AI 正在识别图片文字…' : 'AI 正在生成讲解，短文约一分钟，长文要几分钟，完成后会自动打开…')));
   try {
     await api(`/api/articles/${slug}/prep`, { method: 'POST', quiet: true });
   } catch (e) {

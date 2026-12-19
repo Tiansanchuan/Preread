@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
 
 from fsrs import Card, Rating, Scheduler
 
@@ -70,11 +70,16 @@ def rate(conn, entry_id, rating, kind="review", now=None) -> dict:
     return _apply(conn, e, card, rating, kind, now)
 
 
+def day_start(now, tz=None) -> datetime:
+    """Midnight of `now`'s day in `tz` (default: the computer's zone; the server sets TZ)."""
+    midnight = datetime.combine(now.astimezone(tz).date(), time())
+    return midnight.replace(tzinfo=tz) if tz else midnight.astimezone()
+
+
 def due_entries(conn, limit=DAILY_REVIEW_LIMIT, now=None) -> list[dict]:
     now = _now(now)
-    day_start = now.astimezone(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
     done = conn.execute("SELECT COUNT(*) FROM review_log WHERE kind='review' AND reviewed_at >= ?",
-                        (now_iso(day_start),)).fetchone()[0]
+                        (now_iso(day_start(now)),)).fetchone()[0]
     remaining = max(0, limit - done)
     return [dict(r) for r in conn.execute(
         "SELECT * FROM entries WHERE state='learning' AND due <= ? ORDER BY due, id LIMIT ?",

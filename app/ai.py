@@ -1,6 +1,6 @@
 """The AI step: prompts, output schemas, and the Claude Code call that answers them.
 
-`ask(task, text, images=())` returns an object matching SCHEMAS[task]; another provider only needs that signature.
+`ask(task, text, images=())` returns an object matching SCHEMAS[task]. providers.py picks Claude or ChatGPT.
 """
 import base64
 import json
@@ -59,8 +59,8 @@ def instructions(task: str) -> str:
 
 # ---------- Claude Code ----------
 
-def _image_block(path) -> dict:
-    """An RGB PNG of limited size, whatever the source format."""
+def image_png(path) -> str:
+    """A base64 RGB PNG of limited size, whatever the source format."""
     pix = pymupdf.Pixmap(str(path))
     if pix.alpha:
         pix = pymupdf.Pixmap(pix, 0)
@@ -68,8 +68,7 @@ def _image_block(path) -> dict:
         pix = pymupdf.Pixmap(pymupdf.csRGB, pix)
     while max(pix.width, pix.height) > 3000:
         pix.shrink(1)
-    return {"type": "image", "source": {"type": "base64", "media_type": "image/png",
-                                        "data": base64.b64encode(pix.tobytes("png")).decode()}}
+    return base64.b64encode(pix.tobytes("png")).decode()
 
 
 def _parse(stdout: str, stderr: str, code: int) -> dict:
@@ -89,21 +88,28 @@ def _parse(stdout: str, stderr: str, code: int) -> dict:
     raise AIError(f"Claude 调用失败：{detail or f'exit {code}'}")
 
 
-def ask_claude(task: str, text: str, images=()) -> dict:
+NO_WINDOW = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+
+
+def claude_env() -> dict:
+    """Without API keys: only the plan this machine is signed in to is ever used."""
+    return {k: v for k, v in os.environ.items() if k not in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")}
+
+
+def ask_claude(task: str, text: str, images=(), model: str | None = None) -> dict:
     """Claude Code headless, on the plan this machine is signed in to: no tools, no project context."""
-    env = {k: v for k, v in os.environ.items() if k not in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")}
     cmd = ["claude", "-p", "--safe-mode", "--strict-mcp-config", "--tools", "", "--no-session-persistence",
-           "--model", MODELS[task], "--system-prompt", instructions(task), "--json-schema", json.dumps(SCHEMAS[task]),
+           "--model", model or MODELS[task], "--system-prompt", instructions(task), "--json-schema", json.dumps(SCHEMAS[task]),
            "--output-format", *(["stream-json", "--input-format", "stream-json", "--verbose"] if images else ["json"])]
     message = text
     if images:
-        content = [_image_block(p) for p in images] + [{"type": "text", "text": text}]
+        content = [{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": image_png(p)}}
+                   for p in images] + [{"type": "text", "text": text}]
         message = json.dumps({"type": "user", "message": {"role": "user", "content": content}}) + "\n"
     with tempfile.TemporaryDirectory() as cwd:
         try:
             r = subprocess.run(cmd, input=message, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                               cwd=cwd, env=env, timeout=TIMEOUT,
-                               creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0)
+                               cwd=cwd, env=claude_env(), timeout=TIMEOUT, creationflags=NO_WINDOW)
         except subprocess.TimeoutExpired:
             raise AIError("Claude 超时没有返回")
         except OSError as e:

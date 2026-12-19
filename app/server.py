@@ -1,18 +1,20 @@
 from contextlib import closing
 from pathlib import Path
+from urllib.parse import parse_qs, quote, urlsplit
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, File, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import ai, auth, calibrate, judgments, manual, review, vocab, workflow
+from . import ai, auth, calibrate, judgments, manual, oauth, review, vocab, workflow
 from .ai_step import AIStep, Busy
 from .articles import ArticleStore
 from .config import Settings
 from .db import connect
 from .dictionary import Dictionary
 from .extract import SUPPORTED
+from .providers import Providers
 
 STATIC = Path(__file__).parent / "static"
 
@@ -81,15 +83,35 @@ class PhraseAddIn(BaseModel):
     sentence: str = ""
 
 
-def create_app(settings: Settings | None = None, ask=None) -> FastAPI:
-    """ask: the AI call (see ai.py). Without it, /prep does the AI step."""
+class AIChoiceIn(BaseModel):
+    provider: str
+    model: str = ""
+
+
+class CallbackIn(BaseModel):
+    url: str
+
+
+def create_app(settings: Settings | None = None, ask=None, mcp_url=None) -> FastAPI:
+    """ask: the AI call (see ai.py). Without it, /prep does the AI step.
+    mcp_url: the app's public address; given, the ChatGPT tools are served on <mcp_url>/mcp."""
     settings = settings or Settings()
     store = ArticleStore(settings.reading_dir)
     dictionary = Dictionary(settings.ecdict_path)
-    app = FastAPI(title="vocab")
+    tools = None
+    if mcp_url:
+        from . import mcp_server
+        tools = mcp_server.http_app(mcp_server.build(settings.db_path, dictionary), mcp_url)
+    app = FastAPI(title="vocab", lifespan=(lambda _: tools.router.lifespan_context(tools)) if tools else None)
+    if tools:
+        app.router.routes.extend(tools.routes)
     step = AIStep(store, settings.db_path, dictionary, ask) if ask else None
     if settings.auth_path.exists():
-        auth.install(app, auth.Auth(settings.auth_path), STATIC / "login.html")
+        login = auth.Auth(settings.auth_path)
+        grants = oauth.OAuth(login, mcp_url) if mcp_url else None
+        auth.install(app, login, STATIC / "login.html", grants)
+        if grants:
+            oauth.install(app, grants, STATIC / "oauth.html")
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
     def db():
@@ -108,10 +130,72 @@ def create_app(settings: Settings | None = None, ask=None) -> FastAPI:
             raise HTTPException(404, "entry not found")
         return e
 
-    for page in ("index", "article", "review", "vocab", "calibrate"):
+    for page in ("index", "article", "review", "vocab", "calibrate", "settings"):
         route = "/" if page == "index" else f"/{page}"
         app.add_api_route(route, (lambda p=page: FileResponse(STATIC / f"{p}.html")),
                           methods=["GET"], include_in_schema=False)
+
+    # ----- which AI does the AI step -----
+    def providers() -> Providers:
+        if not isinstance(ask, Providers):
+            raise HTTPException(400, "网页上的 AI 没有开启")
+        return ask
+
+    def here(request):
+        """The browser is on this computer, not behind the public address."""
+        return request.url.hostname in ("127.0.0.1", "localhost")
+
+    def finish_chatgpt(query):
+        providers().chatgpt.finish_login({k: v[0] for k, v in parse_qs(query).items()})
+
+    @app.get("/api/ai")
+    def ai_settings():
+        return providers().view()
+
+    @app.put("/api/ai")
+    def choose_ai(body: AIChoiceIn):
+        try:
+            providers().choose(body.provider, body.model)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        return {"ok": True}
+
+    @app.post("/api/ai/login")
+    def ai_login(body: AIChoiceIn, request: Request):
+        """ChatGPT: the address to open. Claude: opens the browser by itself."""
+        if body.provider == "chatgpt":
+            port = (request.url.port or 80) if here(request) else 1455
+            return {"url": providers().chatgpt.start_login(port), "paste": not here(request)}
+        if not here(request):
+            raise HTTPException(400, "请在服务器的终端运行 claude auth login")
+        try:
+            providers().login_claude()
+        except ai.AIError as e:
+            raise HTTPException(502, str(e))
+        return {"url": None, "paste": False}
+
+    @app.post("/api/ai/callback")
+    def ai_callback(body: CallbackIn):
+        try:
+            finish_chatgpt(urlsplit(body.url.strip()).query)
+        except (ai.AIError, ValueError) as e:
+            raise HTTPException(400, str(e))
+        return {"ok": True}
+
+    @app.get("/auth/callback", include_in_schema=False)
+    def chatgpt_callback(request: Request):
+        try:
+            finish_chatgpt(request.url.query)
+        except ai.AIError as e:
+            return RedirectResponse("/settings?error=" + quote(str(e)), 303)
+        return RedirectResponse("/settings", 303)
+
+    @app.post("/api/ai/logout")
+    def ai_logout(body: AIChoiceIn):
+        if body.provider != "chatgpt":
+            raise HTTPException(400, "Claude 请在终端用 claude auth logout 退出")
+        providers().chatgpt.logout()
+        return {"ok": True}
 
     # ----- articles -----
     @app.get("/api/articles")
@@ -145,7 +229,7 @@ def create_app(settings: Settings | None = None, ask=None) -> FastAPI:
         """Blocks until the AI step is done (about a minute)."""
         need(slug)
         if not step:
-            raise HTTPException(400, "没有找到 Claude Code，请运行 /prep")
+            raise HTTPException(400, "网页上的 AI 没有开启，请在 Claude Code 中运行 /prep")
         try:
             warnings = step.run(slug)
         except Busy:

@@ -8,7 +8,7 @@ async function api(path, opts = {}) {
     init.headers = { 'Content-Type': 'application/json' };
   }
   const r = await fetch(path, init);
-  if (r.status === 401 && location.pathname !== '/login') {
+  if (r.status === 401 && !['/login', '/oauth/authorize'].includes(location.pathname)) {
     location.href = '/login?next=' + encodeURIComponent(location.pathname + location.search);
     throw new Error('请先登录');
   }
@@ -45,7 +45,7 @@ function speak(text) {
 }
 
 function nav(active) {
-  const links = [['/', '文章', 'index'], ['/review', '复习', 'review'], ['/vocab', '词库', 'vocab'], ['/calibrate', '词汇测试', 'calibrate']];
+  const links = [['/', '文章', 'index'], ['/review', '复习', 'review'], ['/vocab', '词库', 'vocab'], ['/calibrate', '词汇测试', 'calibrate'], ['/settings', '设置', 'settings']];
   document.getElementById('nav').append(...links.map(([href, label, key]) =>
     el('a', { href, class: key === active ? 'on' : null }, label)));
 }

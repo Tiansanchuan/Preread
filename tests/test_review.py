@@ -100,3 +100,16 @@ def test_daily_cap_counts_todays_reviews(conn):
     assert review.due_entries(conn, limit=2, now=later) == []
     # next day the cap resets
     assert len(review.due_entries(conn, limit=2, now=later + timedelta(days=1))) >= 1
+
+
+def test_daily_cap_resets_at_local_midnight(conn):
+    est = timezone(timedelta(hours=-5))
+    # 20:00 in New York is already the next day in UTC
+    assert review.day_start(datetime(2026, 1, 2, 1, 0, tzinfo=timezone.utc), est) == datetime(2026, 1, 1, tzinfo=est)
+    ids = [vocab.create_entry(conn, "word", w, "new") for w in ("a1", "a2")]
+    for i in ids:
+        review.start_learning(conn, i, now=T0)
+    midnight = datetime(2026, 1, 10).astimezone().astimezone(timezone.utc)  # midnight on this computer
+    review.rate(conn, ids[0], review.AGAIN, now=midnight - timedelta(minutes=1))
+    assert review.due_entries(conn, limit=1, now=midnight - timedelta(seconds=30)) == []
+    assert [e["id"] for e in review.due_entries(conn, limit=1, now=midnight)] == [ids[1]]

@@ -34,6 +34,14 @@ class Settings:
         return self.data_dir / "auth.json"
 
     @property
+    def ai_path(self) -> Path:
+        return self.data_dir / "ai.json"
+
+    @property
+    def chatgpt_path(self) -> Path:
+        return self.data_dir / "chatgpt.json"
+
+    @property
     def ecdict_path(self) -> Path:
         return self.data_dir / "ecdict.db"
 

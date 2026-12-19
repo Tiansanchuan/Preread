@@ -13,7 +13,7 @@ python -m venv .venv
 ## 日常使用
 1. `.venv/Scripts/python -m app.cli serve`，打开 http://127.0.0.1:8765
 2. 添加文章（PDF / Word / md / txt / 图片）→ 勾选不会的词 → 提交
-3. 提交后网页会调用本机的 Claude Code 生成讲解，约一分钟（用 Claude 订阅额度，需已登录；图片/扫描件要先点「识别文字」）。没装 Claude Code 或想手动处理时，在 Claude Code 里运行 `/prep`
+3. 提交后 AI 生成讲解，约一分钟（图片/扫描件要先点「识别文字」）。默认用 ChatGPT 订阅额度，先到「设置」页登录；也可以在那里换成 Claude 或换模型。想手动处理时，在 Claude Code 里运行 `/prep`
 4. 回网页：预习 → 阅读 → 读完了 → 删除文章
 5. 每天到「复习」页复习
 
