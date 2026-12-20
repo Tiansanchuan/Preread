@@ -39,7 +39,7 @@ The running server does not reload. Restart it after Python changes; static file
 | Area | Files |
 |---|---|
 | HTTP routes, pages | `server.py`, `static/` (one `.html` + `.js` per page, shared `common.js`) |
-| Article pipeline | `workflow.py` (the center), `articles.py` (JSON files), `extract.py`, `textproc.py`, `prep_import.py` |
+| Article pipeline | `workflow.py` (the center), `articles.py` (JSON files), `web.py`, `extract.py`, `textproc.py`, `prep_import.py` |
 | AI step | `ai_step.py`, `ai.py`, `providers.py`, `chatgpt.py`, `prompts/` |
 | Vocabulary and reviews | `db.py`, `vocab.py`, `review.py`, `manual.py` |
 | Known-word model | `known_model.py`, `judgments.py`, `calibrate.py` |
@@ -54,7 +54,7 @@ Paths without a folder are under `app/`.
 
 Each article is a folder `reading/<slug>/` of JSON files, not DB rows. A stage in `meta.json` drives the flow: `needs_ocr` → `select` → `needs_prep` → `study`.
 
-1. **Ingest** (`workflow.ingest`): `extract.py` turns PDF/DOCX/MD/TXT into paragraphs. Markdown fenced code becomes `code` paragraphs, and inline code spans are recorded.
+1. **Ingest** (`workflow.ingest`): `extract.py` turns PDF/DOCX/MD/TXT into paragraphs. Markdown fenced code becomes `code` paragraphs, and inline code spans are recorded. A web address (`web.py`) is fetched and turned into `original.md` first, without images; after that it is an ordinary Markdown article, with `url` in `meta.json`. `web.fetch` connects only to public addresses, checked again on every redirect.
 2. **Tokenize and lemmatize** (`textproc.analyze`): spaCy, corrected by ECDICT through `refine_lemma`. ECDICT `exchange` data and spaCy both make mistakes; ambiguous cases resolve to the clearly more frequent base.
 3. **Build candidates** (`build_candidates`): drops code, paths and non-ASCII. Words split into two groups, `words` and `proper` (names). Lemmas missing from the dictionary count as names.
 4. **Select** (`candidates_view` / `submit_selection`): the user corrects the model's guesses in the web UI.

@@ -12,6 +12,9 @@ async function load() {
   const meta = await api(`/api/articles/${slug}`);
   document.getElementById('title').textContent = meta.title;
   document.title = meta.title;
+  const source = document.getElementById('source');
+  source.hidden = !meta.url;
+  if (meta.url) source.href = meta.url;
   const tabs = document.getElementById('tabs');
   tabs.hidden = meta.stage !== 'study';
   tabs.querySelectorAll('button').forEach((b) => {

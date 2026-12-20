@@ -24,6 +24,20 @@ async function load() {
   }
 }
 
+document.getElementById('url-form').onsubmit = async (e) => {
+  e.preventDefault();
+  const url = document.getElementById('url').value.trim();
+  if (!url) return alert('先粘贴网址');
+  const hint = document.getElementById('upload-hint');
+  const button = document.getElementById('add-url');
+  hint.textContent = '正在读取网页…';
+  button.disabled = true;
+  try {
+    const meta = await api('/api/articles/url', { method: 'POST', body: { url } });
+    location.href = `/article?slug=${meta.slug}`;
+  } finally { hint.textContent = ''; button.disabled = false; }
+};
+
 document.getElementById('upload').onclick = async () => {
   const f = document.getElementById('file').files[0];
   if (!f) return alert('先选择文件');

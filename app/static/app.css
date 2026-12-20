@@ -11,6 +11,7 @@ button.primary { background: var(--accent); color:#fff; border-color: var(--acce
 button:hover { filter: brightness(0.96); }
 .hint, .meta, .ex, .dict { color: var(--muted); font-size: 14px; }
 .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 16px; margin:12px 0; }
+#url-form { display:flex; gap:8px; margin-top:10px; } #url { flex:1; min-width:0; font:inherit; padding:4px 8px; border:1px solid var(--line); border-radius:6px; }
 .card .head { display:flex; align-items:center; gap:10px; }
 .word { font-size: 20px; } .word.big { font-size: 30px; }
 .phon { color: var(--muted); }

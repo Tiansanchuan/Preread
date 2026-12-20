@@ -33,10 +33,11 @@ class ArticleStore:
         except ValueError:
             return False
 
-    def create(self, filename, data: bytes) -> str:
+    def create(self, filename, data: bytes, title=None, url=None) -> str:
+        """title: given for a web page, whose title is no file name. url: where the page is."""
         p = Path(filename)
-        ext = p.suffix.lower()
-        base = re.sub(r"[^A-Za-z0-9]+", "-", p.stem).strip("-").lower()[:40] or "article"
+        ext, title = p.suffix.lower(), title or p.stem
+        base = re.sub(r"[^A-Za-z0-9]+", "-", title).strip("-").lower()[:40] or "article"
         slug = f"{datetime.now():%Y%m%d}-{base}"
         if (self.root / slug).exists():
             slug += "-" + uuid.uuid4().hex[:4]
@@ -44,8 +45,8 @@ class ArticleStore:
         d.mkdir(parents=True)
         (d / f"original{ext}").write_bytes(data)
         self.write_json(slug, "meta.json", {
-            "slug": slug, "title": p.stem, "source_file": f"original{ext}",
-            "stage": "new", "created_at": now_iso(), "finished": False})
+            "slug": slug, "title": title, "source_file": f"original{ext}",
+            "stage": "new", "created_at": now_iso(), "finished": False, **({"url": url} if url else {})})
         return slug
 
     def read_json(self, slug, name, default=None):

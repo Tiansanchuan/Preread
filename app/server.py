@@ -7,7 +7,7 @@ from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import ai, auth, calibrate, judgments, manual, oauth, review, vocab, workflow
+from . import ai, auth, calibrate, judgments, manual, oauth, review, vocab, web, workflow
 from .ai_step import AIStep, Busy
 from .articles import ArticleStore
 from .config import Settings
@@ -17,6 +17,10 @@ from .extract import SUPPORTED
 from .providers import Providers
 
 STATIC = Path(__file__).parent / "static"
+
+
+class UrlIn(BaseModel):
+    url: str
 
 
 class SelectionIn(BaseModel):
@@ -250,7 +254,20 @@ def user_app(settings: Settings, dictionary: Dictionary, ask, mcp) -> FastAPI:
         ext = Path(file.filename or "").suffix.lower()
         if ext not in SUPPORTED:
             raise HTTPException(400, f"不支持的文件类型：{ext}")
-        slug = store.create(file.filename, file.file.read())
+        return add_article(file.filename, file.file.read())
+
+    @app.post("/api/articles/url")
+    def add_url(body: UrlIn):
+        """A web page becomes a Markdown article."""
+        try:
+            url, page = web.fetch(body.url)
+            title, md = web.to_markdown(page)
+        except web.WebError as e:
+            raise HTTPException(400, str(e))
+        return add_article("original.md", md.encode("utf-8"), title or urlsplit(url).netloc, url)
+
+    def add_article(filename, data, title=None, url=None):
+        slug = store.create(filename, data, title, url)
         try:
             with db() as conn:
                 workflow.ingest(store, conn, slug, dictionary)
