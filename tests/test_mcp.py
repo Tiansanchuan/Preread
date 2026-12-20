@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from mcp.client.client import Client
 
 from app import mcp_server, review, vocab, workflow
-from app.config import Settings
+from app.config import DAILY_NEW_LIMIT, Settings
 from app.db import connect, now_iso
 from app.server import create_app
 from conftest import make_dict
@@ -87,7 +87,7 @@ def test_phonetic_is_returned(env, monkeypatch):
 
 
 def test_due_words_match_the_review_page(env):
-    assert env.ok("get_due_words") == {"due_count": 0, "words": []}
+    assert env.ok("get_due_words") == {"due_count": 0, "waiting": 0, "words": []}
     env.learning(*[f"w{i}" for i in range(12)])
     with env.conn() as c:
         cards = workflow.review_cards(c, env.dictionary)
@@ -97,6 +97,26 @@ def test_due_words_match_the_review_page(env):
         assert r["words"] == [{k: v for k, v in card.items() if k != "speak"} for card in cards[:n]]
     env.error("get_due_words", limit=0)
     env.error("get_due_words", limit=51)
+
+
+def test_extra_goes_past_the_daily_limits_like_the_review_page(env):
+    with env.conn() as c:
+        for i in range(DAILY_NEW_LIMIT + 12):
+            vocab.create_entry(c, "word", f"w{i}", "new", meaning="意思")
+    today = env.ok("get_due_words", limit=50)
+    assert (today["due_count"], today["waiting"]) == (DAILY_NEW_LIMIT, 12)
+    for w in today["words"]:
+        env.ok("rate_review", id=w["id"], rating=3)
+    assert env.ok("get_due_words") == {"due_count": 0, "waiting": 12, "words": []}
+    with env.conn() as c:
+        cards = workflow.review_cards(c, env.dictionary, extra=10)
+    batch = env.ok("get_due_words", extra=True)
+    assert (batch["due_count"], batch["waiting"]) == (10, 2)
+    assert [w["id"] for w in batch["words"]] == [card["id"] for card in cards]
+    for w in batch["words"]:
+        env.ok("rate_review", id=w["id"], rating=3)
+    assert env.ok("get_due_words") == {"due_count": 0, "waiting": 2, "words": []}
+    assert len(env.ok("get_due_words", extra=True)["words"]) == 2
 
 
 def test_rating_matches_the_web_and_counts_once(env, tmp_path):
@@ -218,4 +238,4 @@ def test_over_http(tmp_path):
         async def go():
             async with Client(url + "/mcp") as c:
                 return await c.call_tool("get_due_words", {})
-        assert asyncio.run(go()).structured_content == {"due_count": 0, "words": []}
+        assert asyncio.run(go()).structured_content == {"due_count": 0, "waiting": 0, "words": []}

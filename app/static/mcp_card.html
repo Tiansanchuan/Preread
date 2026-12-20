@@ -57,7 +57,24 @@ function show(data) {
     if (w.example) row.append(el('div', 'ex', w.example));
     return row;
   }));
-  if (!words.length) main.append(el('div', '', '今天没有要复习的了 🎉'));
+  if (!words.length) showFinished(data.waiting || 0);
+}
+
+// The same offer as on the review page (review.js). The click speaks for the user, so that ChatGPT runs the new batch.
+const EXTRA = 10;
+let more = null;
+
+function showFinished(waiting) {
+  main.append(el('div', '', `今天没有要复习的了 🎉${waiting ? `，还有 ${waiting} 个在排队` : ''}`));
+  if (!waiting) return;
+  const n = Math.min(EXTRA, waiting);
+  more = el('button', '', `我还要学，再来 ${n} 个`);
+  more.onclick = () => {
+    more.disabled = true;
+    send({ id: 2, method: 'ui/message', params: {
+      role: 'user', content: [{ type: 'text', text: `我还要学，再来 ${n} 个` }] } });
+  };
+  main.append(more);
 }
 
 addEventListener('message', (e) => {
@@ -67,6 +84,8 @@ addEventListener('message', (e) => {
     send({ method: 'ui/notifications/initialized' });
     new ResizeObserver(() => send({ method: 'ui/notifications/size-changed',
       params: { height: Math.ceil(document.documentElement.getBoundingClientRect().height) } })).observe(document.body);
+  } else if (m.id === 2 && !m.method) {  // the answer to ui/message
+    if (more && (m.error || m.result?.isError)) more.replaceWith(el('div', '', '请直接在对话里说"再来一批"'));
   } else if (m.method === 'ui/notifications/tool-result') {
     const r = m.params;
     if (r.isError || !r.structuredContent) main.replaceChildren(el('div', '', '没有取到单词'));

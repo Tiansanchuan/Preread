@@ -17,7 +17,7 @@ from .config import DAILY_REVIEW_LIMIT
 from .db import connect
 
 CARD = Path(__file__).parent / "static" / "mcp_card.html"
-CARD_URI = "ui://preread/card-v1.html"  # hosts cache by address: raise the version when the page changes
+CARD_URI = "ui://preread/card-v2.html"  # hosts cache by address: raise the version when the page changes
 
 INSTRUCTIONS = """\
 Preread is the user's personal English vocabulary. The user is a Chinese speaker; explain in Chinese.
@@ -31,6 +31,8 @@ Reviewing: call get_due_words; the card shows the words. Ask the user what they 
 time, naming only the word. Never give a meaning before the user answers. Then give the `meaning` as it is, in one
 line, and suggest a rating: 1 忘了, 2 模糊, 3 记得. Explain more only if the user asks. The user decides the rating;
 only then call rate_review, once per word. When the batch is done, call get_due_words for the rest.
+When none are left and `waiting` is above 0, the card offers 10 more. Only if the user then asks for more (再来一批, 我还要学),
+call get_due_words with `extra` true, and `limit` if the user named a number; review that batch the same way.
 
 Adding: call add_word only when the user asks to add something. Pass `sentence` only if the user gave it; never
 invent one. If `added` is false, the entry already existed and nothing changed: say only that.
@@ -61,15 +63,19 @@ def build(db_path, dictionary) -> MCPServer:
         return closing(connect(db_path))
 
     @ui.tool(resource_uri=CARD_URI, annotations=ToolAnnotations(read_only_hint=True, open_world_hint=False))
-    def get_due_words(limit: Annotated[int, Field(ge=1, le=DAILY_REVIEW_LIMIT)] = 10) -> dict[str, Any]:
+    def get_due_words(limit: Annotated[int, Field(ge=1, le=DAILY_REVIEW_LIMIT)] = 10,
+                      extra: bool = False) -> dict[str, Any]:
         """Words to review now, in order: due ones, then today's new ones (`is_new`: never reviewed before). `due_count` is how many are left today; `words` holds the first `limit`.
+        `waiting` is how many more are queued beyond the daily limits. `extra`: give `limit` words past those limits;
+        only when today's are done and the user asks for more.
         The user already sees them in a card: do not list or restate them.
         Do not reveal `meaning`, `note`, `example_zh` or `dict` before the user answers."""
         with db() as conn:
-            cards = workflow.review_cards(conn, dictionary)
+            cards = workflow.review_cards(conn, dictionary, extra=limit if extra else 0)
+            waiting = review.ready_count(conn) - len(cards)
         for c in cards:
             del c["speak"]
-        return {"due_count": len(cards), "words": cards[:limit]}
+        return {"due_count": len(cards), "waiting": waiting, "words": cards[:limit]}
 
     def rate_review(id: int, rating: Literal[1, 2, 3]) -> dict[str, Any]:
         """Save the rating the user confirmed for one due word: 1 忘了, 2 模糊, 3 记得. Schedules its next review."""

@@ -118,7 +118,7 @@ Each user chooses provider and model on `/settings`; the choice is kept in their
 **Login** (`auth.py`): user name and password, off while the owner's `data/auth.json` is missing (local use; everything is then the owner's). When on, every path except `/login`, `/static/` and the MCP/OAuth paths below needs the signed session cookie. The guard leaves the user in `scope[auth.USER]`, which picks the `user_app`.
 
 **MCP** (`mcp_server.py`, off unless `serve --mcp`): tools for the user's ChatGPT on `/mcp`, in the same process. `--mcp HOST` serves it as `https://HOST/mcp` and needs a password; plain `--mcp` is for this computer.
-- `get_due_words`: the same queue as the review page, without `extra`.
+- `get_due_words`: the same queue as the review page. `extra` gives `limit` more past the daily limits; when today's words are done, the card has the review page's "我还要学" button, which sends that request as the user's chat message (`ui/message`).
 - `rate_review`: refuses an entry that is not due, so a retry counts once.
 - `add_word`: looks up first; an existing entry is returned unchanged, unlike the vocab page.
 - `get_due_words` and `add_word` also show a card in the chat (MCP Apps, `static/mcp_card.html`) with phonetics and a read-aloud button. `INSTRUCTIONS` and the tool descriptions tell ChatGPT to leave the card as it is and not restate it. Raise the version in `CARD_URI` when that page changes.
