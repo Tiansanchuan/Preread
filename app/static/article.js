@@ -162,7 +162,7 @@ function drawStudy(d) {
     if (after) after();
     drawStudy(d);
   } }), ' ' + label);
-  const body = el('div', { class: 'study-body' },
+  const body = el('div', { class: `study-body${section === 'words' && (d.dropped.length || takenBack.size) ? ' dropped' : ''}` },
     el('div', { class: 'study-options' },
       option('expandAll', expandAll(), '全部展开', () => flipped.clear()),
       option('showNote', showNote, '显示词根 / 记忆提示')),

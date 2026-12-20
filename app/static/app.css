@@ -75,6 +75,8 @@ details summary { cursor:pointer; color: var(--muted); font-size:14px; }
 .ok { color:#16a34a; }
 section.day h2 { font-size:16px; margin:22px 0 4px; }
 .study { display:grid; grid-template-columns: 136px minmax(0, 1fr); gap:20px; }
+/* Room for the popup of the excluded words: if it made the page longer, the word would move away from the mouse and flicker. */
+.dropped { padding-bottom:240px; }
 .study-side { position:sticky; top:60px; align-self:start; display:flex; flex-direction:column; gap:4px; }
 .study-side button { display:flex; justify-content:space-between; gap:6px; border-color:transparent; background:none; text-align:left; }
 .study-side button:hover { background:#f3f4f6; } .study-side button.on { background:#e0e7ff; color:#1e40af; font-weight:600; }
