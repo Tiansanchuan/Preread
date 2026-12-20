@@ -143,6 +143,7 @@ async function runAI(meta) {
 // One section at a time, chosen on the side; cards are one line until opened.
 let section = sessionStorage.getItem('section:' + slug) || 'words';
 const flipped = new Set(); // cards whose open state differs from "全部展开"
+const takenBack = new Map(); // excluded words chosen to learn on this visit: word -> { item, created }
 const expandAll = () => localStorage.getItem('expandAll') === '1';
 
 async function renderStudy() {
@@ -187,10 +188,51 @@ function wordsSection(d, showNote) {
       renderStudy();
     } }, `生词全部今天复习（${fresh.length}）`)) : null,
     ...d.words.map((w) => studyCard({ ...w, zh: w.example_zh }, showNote, entryActions(w))),
-    d.dropped.length ? el('p', { class: 'hint' }, '已排除（名称、代码等，不进复习，也不算会了）：',
-      ...d.dropped.map((l) => el('span', { class: 'chip' }, l, ' ',
-        undoBtn(() => api(`/api/articles/${slug}/drop/${encodeURIComponent(l)}/undo`, { method: 'POST' }))))) : null,
+    droppedNode(d),
   ];
+}
+
+// A word chosen to learn keeps its place here, so that the click can be seen and taken back.
+function droppedNode(d) {
+  const items = [...d.dropped.map((item) => ({ item })),
+    ...[...takenBack.values()].filter((x) => !d.dropped.some((y) => y.text === x.item.text))]
+    .sort((a, b) => (a.item.text < b.item.text ? -1 : 1));
+  if (!items.length) return null;
+  return el('div', {}, el('p', { class: 'hint' }, '已排除（名称、代码等，不进复习，也不算会了）。鼠标停在词上（手机上点一下）看词典释义：'),
+    el('div', { class: 'chips' }, ...items.map(({ item, created }) => droppedChip(item, created))));
+}
+
+// created: undefined while excluded; then whether the entry is new, as only a new one may be deleted again.
+function droppedChip(item, created) {
+  const path = `/api/articles/${slug}/drop/${encodeURIComponent(item.text)}`;
+  const button = (label, title, fn) => el('button', { class: 'link', title, onclick: async (ev) => {
+    ev.stopPropagation();
+    popup.hidden = true;
+    ev.target.disabled = true;
+    try { await fn(); } catch (e) { ev.target.disabled = false; return; }
+    renderStudy();
+  } }, label);
+  const chip = el('span', { class: 'chip' }, item.text, ' ', ...(created === undefined
+    ? [button('要学', '加入生词', async () => {
+      const r = await api(`${path}/undo`, { method: 'POST' });
+      takenBack.set(item.text, { item, created: r.created });
+    })]
+    : [el('span', { class: 'ok' }, '✓ 已加入生词'), created ? button('撤回', '重新排除', async () => {
+      await api(path, { method: 'POST' });
+      takenBack.delete(item.text);
+    }) : null]));
+  const show = () => {
+    const r = chip.getBoundingClientRect();
+    placePopup({ top: r.bottom + window.scrollY + 4, left: Math.max(8, Math.min(r.left, window.innerWidth - 360)) },
+      el('div', { class: 'head' }, el('b', { class: 'word' }, item.text),
+        item.phonetic ? el('span', { class: 'phon' }, `/${item.phonetic}/`) : null),
+      el('div', { class: 'dict' }, item.dict ? '词典：' + item.dict : '词典里没有这个词'),
+      item.example ? exampleNode(item.example, item.marks) : null);
+  };
+  chip.onpointerenter = (ev) => { if (ev.pointerType === 'mouse') show(); };
+  chip.onpointerleave = (ev) => { if (ev.pointerType === 'mouse') popup.hidden = true; };
+  chip.onclick = (ev) => { ev.stopPropagation(); show(); };
+  return chip;
 }
 
 function phrasesSection(d, showNote) {
@@ -219,7 +261,7 @@ function studyCard(c, showNote, actions) {
     c.example ? exampleNode(c.example, c.marks) : null,
     c.zh ? el('div', { class: 'ex-zh' }, c.zh) : null,
     showNote && c.note ? el('div', { class: 'note' }, c.note) : null,
-    c.dict ? el('div', { class: 'dict' }, '词典：' + c.dict) : null,
+    c.dict && c.meaning ? el('div', { class: 'dict' }, '词典：' + c.dict) : null,
     c.state === 'new' && actions.today ? el('div', { class: 'actions' }, actions.today) : null);
   const card = el('div', { class: 'card study-card' },
     el('div', { class: 'head', onclick: (e) => {
@@ -230,7 +272,7 @@ function studyCard(c, showNote, actions) {
       toggle, el('b', { class: 'word' }, c.text),
       c.phonetic ? el('span', { class: 'phon' }, `/${c.phonetic}/`) : null,
       el('button', { onclick: () => speak(c.text) }, '🔊'),
-      el('div', { class: 'meaning' }, c.meaning || '（暂无讲解）'),
+      el('div', { class: 'meaning' }, c.meaning || (c.dict ? '词典：' + c.dict : '（暂无讲解）')),
       el('div', { class: 'quick' }, ...(actions.quick || actions))),
     details);
   const show = () => {

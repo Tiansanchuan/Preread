@@ -116,7 +116,10 @@ def test_study_known_and_drop_endpoints(tmp_path):
     workflow.drop_word(store, conn, slug, "mitigate")
     study = c.get(f"/api/articles/{slug}/study").json()
     assert [w["text"] for w in study["words"]] == ["novel"] and study["words"][0]["state"] == "known"
-    assert study["dropped"] == ["mitigate"]
+    assert [w["text"] for w in study["dropped"]] == ["mitigate"]
+    assert c.post(f"/api/articles/{slug}/drop/mitigate/undo").json() == {"created": True}
+    assert c.post(f"/api/articles/{slug}/drop/mitigate").status_code == 200
+    assert c.post(f"/api/articles/{slug}/drop/mitigate").status_code == 400
     assert c.post(f"/api/articles/{slug}/drop/mitigate/undo").status_code == 200
     assert c.post(f"/api/articles/{slug}/drop/zzz/undo").status_code == 400
 

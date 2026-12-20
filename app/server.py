@@ -381,9 +381,18 @@ def user_app(settings: Settings, dictionary: Dictionary, ask, mcp) -> FastAPI:
         need(slug)
         try:
             with db() as conn:
-                workflow.undo_drop(store, conn, slug, lemma)
+                return {"created": workflow.undo_drop(store, conn, slug, lemma)}
         except ValueError as e:
             raise HTTPException(400, str(e))
+
+    @app.post("/api/articles/{slug}/drop/{lemma}")
+    def drop(slug: str, lemma: str):
+        need(slug)
+        try:
+            with db() as conn:
+                workflow.drop_word(store, conn, slug, lemma)
+        except ValueError as e:
+            raise HTTPException(400, "已经复习过，不能撤回" if "reviewed" in str(e) else str(e))
         return {"ok": True}
 
     @app.get("/api/articles/{slug}/read")

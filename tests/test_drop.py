@@ -29,7 +29,8 @@ def test_prep_drop_removes_word_from_learning_and_known(store, conn, tmp_path):
     assert not any("risk" in w for w in warnings)             # dropped words need no explanation
     view = workflow.study_view(store, conn, slug, Dictionary(tmp_path / NO_DICT))
     assert {w["text"] for w in view["words"]} == {"mitigate", "novel"}
-    assert view["dropped"] == ["risk"]
+    (risk,) = view["dropped"]
+    assert risk["text"] == "risk" and risk["dict"] == "" and "risk" in risk["example"] and risk["marks"]
     assert "risk" not in store.read_json(slug, "selection.json")["words"]
 
 
@@ -46,6 +47,18 @@ def test_drop_and_undo_from_study_page(store, conn, tmp_path):
     assert e["state"] == "new" and e["meaning"] == "缓解" and judgments.all(conn)["mitigate"] == 0
     view = workflow.study_view(store, conn, slug, Dictionary(tmp_path / NO_DICT))
     assert "mitigate" in {w["text"] for w in view["words"]} and view["dropped"] == []
+
+
+def test_undo_drop_of_a_word_without_explanation(store, conn, tmp_path):
+    slug = prepped(store, conn, tmp_path, {"words": {}, "drop": ["risk", "novel"]})
+    workflow.import_prep(store, conn, slug)
+    assert workflow.undo_drop(store, conn, slug, "risk") is True
+    assert "risk" in vocab.latest_sentence(conn, vocab.find(conn, "word", "risk")["id"])["sentence"]
+    # added elsewhere in the meantime: kept, and learned again
+    eid = vocab.create_entry(conn, "word", "novel", "known", meaning="小说")
+    assert workflow.undo_drop(store, conn, slug, "novel") is False
+    e = vocab.get_entry(conn, eid)
+    assert e["state"] == "new" and e["meaning"] == "小说"
 
 
 def test_cannot_drop_a_reviewed_word(store, conn, tmp_path):

@@ -308,24 +308,44 @@ def drop_word(store, conn, slug, lemma) -> None:
         store.write_json(slug, "selection.json", sel)
 
 
-def undo_drop(store, conn, slug, lemma) -> None:
+def undo_drop(store, conn, slug, lemma) -> bool:
+    """Learn a dropped word after all. Returns whether this made a new entry: one that was already there must not be
+    deleted by dropping the word again."""
     lemma = lemma.lower()
     with store.lock:
         sel = store.read_json(slug, "selection.json")
         if lemma not in sel.get("dropped", []):
             raise ValueError(f"not a dropped word: {lemma}")
         w = (store.read_json(slug, "prep_clean.json") or {}).get("words", {}).get(lemma, {})
+        old = vocab.find(conn, "word", lemma)
         eid = vocab.create_entry(conn, "word", lemma, "new", meaning=w.get("meaning", ""), note=w.get("note", ""))
-        sentence = _sentence_text(store.read_json(slug, "sentences.json"), w.get("sentence"))
+        if old and old["state"] in ("known", "ignored"):
+            vocab.set_state(conn, eid, "new")
+        sid = w.get("sentence")
+        if sid is None:  # the AI does not explain dropped words; the sentence is for its explanation later
+            sid = _first_sentences(store, slug, store.read_json(slug, "tokens.json")).get(lemma)
+        sentence = _sentence_text(store.read_json(slug, "sentences.json"), sid)
         if sentence:
             vocab.add_occurrence(conn, eid, store.meta(slug)["title"], sentence, w.get("sentence_zh", ""))
         judgments.record(conn, [(lemma, False)], "select")
         sel["dropped"].remove(lemma)
         sel["words"] = sorted(set(sel["words"]) | {lemma})
         store.write_json(slug, "selection.json", sel)
+        return old is None
 
 
 # ---------- study ----------
+
+def _first_sentences(store, slug, tokens) -> dict:
+    """{lemma: id of the first sentence of the article's body that has it}"""
+    refs = store.read_json(slug, "doc.json")["refs_start"]
+    first = {}
+    for pid, toks in tokens.items():
+        if refs is None or int(pid) < refs:
+            for t in toks:
+                first.setdefault(t["l"], t["n"])
+    return first
+
 
 def _sentence_text(sentences, sid):
     return sentences[sid]["text"] if sid is not None and 0 <= sid < len(sentences) else ""
@@ -395,9 +415,18 @@ def study_view(store, conn, slug, dictionary) -> dict:
                         "marks": _marks(paras, tokens, sentences, c["sentence"], lemmas)})
         return out
 
+    first = _first_sentences(store, slug, tokens)
+    dropped_info = dictionary.lookup_many(sel.get("dropped", []))
+    dropped = []
+    for lemma in sel.get("dropped", []):
+        d, sid = dropped_info.get(lemma) or {}, first.get(lemma)
+        dropped.append({"text": lemma, "phonetic": d.get("phonetic", ""), "dict": _short(d.get("translation", "")),
+                        "example": _sentence_text(sentences, sid),
+                        "marks": _marks(paras, tokens, sentences, sid, {lemma})})
+
     own = {str(st.get("id")) for kind in state.values() for st in kind.values() if st.get("id")}
     return {"words": words, "phrases": items("phrase"), "senses": items("sense"),
-            "dropped": sel.get("dropped", []),
+            "dropped": dropped,
             "learning": _learning_seen_again(store, conn, slug, set(selection) | set(sel.get("dropped", [])),
                                              own, sentences, paras, tokens, dictionary)}
 
@@ -406,10 +435,7 @@ def _learning_seen_again(store, conn, slug, skip_lemmas, skip_ids, sentences, pa
     """Words/phrases from earlier articles, still new or learning, that occur in this article's body."""
     refs = store.read_json(slug, "doc.json")["refs_start"]
     body = {pid: toks for pid, toks in tokens.items() if refs is None or int(pid) < refs}
-    first = {}
-    for toks in body.values():
-        for t in toks:
-            first.setdefault(t["l"], t["n"])
+    first = _first_sentences(store, slug, tokens)
     out = []
     rows = vocab.word_rows(conn, set(first) - skip_lemmas)
     info = dictionary.lookup_many([l for l, e in rows.items() if e["state"] in ("new", "learning")])
