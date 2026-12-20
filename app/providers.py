@@ -8,6 +8,7 @@ from pathlib import Path
 
 from . import ai
 from .chatgpt import ChatGPT
+from .config import Settings
 
 NAMES = {"chatgpt": "ChatGPT", "claude": "Claude"}  # the first is the default
 DEFAULT_MODEL = {"chatgpt": "gpt-6.3-astra", "claude": "auto"}
@@ -27,10 +28,17 @@ def claude_status() -> dict:
 
 
 class Providers:
-    """The `ask` of ai.py, sent to the chosen provider. It never changes provider by itself."""
+    """The `ask` of ai.py, sent to the chosen provider. It never changes provider by itself.
 
-    def __init__(self, path: Path, chatgpt: ChatGPT):
+    claude: whether Claude may be chosen. It runs on the sign-in of this computer, so only for the owner."""
+
+    def __init__(self, path: Path, chatgpt: ChatGPT, claude: bool = True):
         self.path, self.chatgpt, self._claude_login = Path(path), chatgpt, None
+        self.names = [n for n in NAMES if claude or n != "claude"]
+
+    @classmethod
+    def of(cls, settings: Settings, owner: bool) -> "Providers":
+        return cls(settings.ai_path, ChatGPT(settings.chatgpt_path), claude=owner)
 
     def _saved(self) -> dict:
         try:
@@ -40,12 +48,12 @@ class Providers:
 
     def chosen(self) -> tuple[str, str]:
         saved = self._saved()
-        provider = saved.get("provider") if saved.get("provider") in NAMES else next(iter(NAMES))
+        provider = saved.get("provider") if saved.get("provider") in self.names else self.names[0]
         return provider, saved.get("models", {}).get(provider) or DEFAULT_MODEL[provider]
 
     def choose(self, provider: str, model: str = "") -> None:
         """Without a model, the provider's last one is kept. Raises ValueError."""
-        if provider not in NAMES:
+        if provider not in self.names:
             raise ValueError("没有这个 AI")
         if model and (model not in CLAUDE_MODELS if provider == "claude" else not re.fullmatch(r"\w[\w.-]{0,60}", model)):
             raise ValueError("没有这个模型")
@@ -69,7 +77,8 @@ class Providers:
     def view(self) -> dict:
         """For the settings page. Reads sign-in states and the model list; it never calls a model."""
         saved, out = self._saved().get("models", {}), []
-        for k, d in (("chatgpt", self._chatgpt()), ("claude", {**claude_status(), "models": CLAUDE_MODELS, "error": ""})):
+        for k in self.names:
+            d = self._chatgpt() if k == "chatgpt" else {**claude_status(), "models": CLAUDE_MODELS, "error": ""}
             model = saved.get(k) or DEFAULT_MODEL[k]
             models = d["models"] if model in d["models"] else [model, *d["models"]]
             out.append({**d, "id": k, "name": NAMES[k], "model": model, "models": models})
@@ -77,6 +86,8 @@ class Providers:
 
     def login_claude(self) -> None:
         """Claude Code's own sign-in; it opens the browser of the computer the app runs on."""
+        if "claude" not in self.names:
+            raise ai.AIError("这个账号不能用 Claude")
         if self._claude_login and self._claude_login.poll() is None:
             self._claude_login.terminate()
         try:

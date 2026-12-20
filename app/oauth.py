@@ -1,8 +1,8 @@
-"""OAuth 2.1 for /mcp: ChatGPT is the only client, and the web password is the consent.
+"""OAuth 2.1 for /mcp: ChatGPT is the only client, and a user's web password is the consent.
 
 ChatGPT's client IDs and callbacks are fixed and public (developers.openai.com/apps-sdk/build/auth), so nothing is
-registered or fetched: a public client with PKCE. Tokens are signed with the secret in data/auth.json and not stored;
-a new password plus a restart cancels them all.
+registered or fetched: a public client with PKCE. Tokens name their user, are signed with the secret in
+that user's auth.json and are not stored; a new password plus a restart cancels them.
 """
 import base64
 import hashlib
@@ -17,7 +17,7 @@ from urllib.parse import urlencode
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse
 
-from .auth import Auth, LoginIn
+from .auth import Accounts, LoginIn
 
 CODE_SECONDS, ACCESS_SECONDS, REFRESH_SECONDS = 300, 3600, 90 * 86400
 SCOPE = "vocab"
@@ -32,31 +32,39 @@ def known_client(client_id: str, redirect_uri: str) -> bool:
 
 
 class OAuth:
-    def __init__(self, auth: Auth, base: str):
+    def __init__(self, accounts: Accounts, base: str):
         """base: the public address of the app, without a trailing slash; also the issuer."""
-        self.auth, self.base, self.resource = auth, base, base + "/mcp"
+        self.accounts, self.base, self.resource = accounts, base, base + "/mcp"
         self._codes: dict[str, tuple] = {}
         self._lock = threading.Lock()
 
-    # ----- tokens: <kind>.<expires>.<signature> -----
-    def _token(self, kind: str, seconds: int) -> str:
-        body = f"{kind}.{int(time.time()) + seconds}"
-        return f"{body}.{self.auth.sign(f'mcp|{self.resource}|{body}')}"
+    # ----- tokens: <kind>.<user>.<expires>.<signature> -----
+    def _token(self, kind: str, user: str, seconds: int) -> str:
+        body = f"{kind}.{user}.{int(time.time()) + seconds}"
+        return f"{body}.{self.accounts.sign(user, f'mcp|{self.resource}|{body}')}"
 
-    def valid(self, kind: str, token: str) -> bool:
+    def user(self, kind: str, token: str) -> str | None:
+        """Whose valid token this is."""
         body, _, sig = token.rpartition(".")
-        return (hmac.compare_digest(sig.encode(), self.auth.sign(f"mcp|{self.resource}|{body}").encode())
-                and body.startswith(kind + ".") and int(body.partition(".")[2]) > time.time())
-
-    def tokens(self) -> dict:
-        return {"access_token": self._token("access", ACCESS_SECONDS), "token_type": "Bearer",
-                "expires_in": ACCESS_SECONDS, "refresh_token": self._token("refresh", REFRESH_SECONDS), "scope": SCOPE}
-
-    def refuse(self, request: Request) -> JSONResponse | None:
-        """The 401 for an /mcp request without a valid access token; it tells ChatGPT where to sign in."""
-        scheme, _, token = request.headers.get("authorization", "").partition(" ")
-        if scheme.lower() == "bearer" and self.valid("access", token.strip()):
+        parts = body.split(".")
+        if len(parts) != 3 or parts[0] != kind or parts[1] not in self.accounts:
             return None
+        good = self.accounts.sign(parts[1], f"mcp|{self.resource}|{body}")
+        return parts[1] if hmac.compare_digest(sig.encode(), good.encode()) and int(parts[2]) > time.time() else None
+
+    def tokens(self, user: str) -> dict:
+        return {"access_token": self._token("access", user, ACCESS_SECONDS), "token_type": "Bearer",
+                "expires_in": ACCESS_SECONDS, "refresh_token": self._token("refresh", user, REFRESH_SECONDS),
+                "scope": SCOPE}
+
+    def bearer(self, request: Request) -> str | None:
+        """The user of an /mcp request, from its access token."""
+        scheme, _, token = request.headers.get("authorization", "").partition(" ")
+        return self.user("access", token.strip()) if scheme.lower() == "bearer" else None
+
+    def refusal(self, request: Request) -> JSONResponse:
+        """The 401 for an /mcp request without a valid access token; it tells ChatGPT where to sign in."""
+        token = request.headers.get("authorization", "").partition(" ")[2]
         error = 'error="invalid_token", ' if token else ""
         where = f"{self.base}/.well-known/oauth-protected-resource/mcp"
         return JSONResponse({"detail": "请先授权"}, 401, headers={
@@ -78,24 +86,25 @@ class OAuth:
             answer["state"] = q["state"]
         return f"{q['redirect_uri']}?{urlencode({**answer, 'iss': self.base})}"
 
-    def new_code(self, q) -> str:
+    def new_code(self, user: str, q) -> str:
         code, now = secrets.token_urlsafe(32), time.time()
         with self._lock:
             self._codes = {c: v for c, v in self._codes.items() if v[0] > now}
-            self._codes[code] = (now + CODE_SECONDS, q["client_id"], q["redirect_uri"], q["code_challenge"])
+            self._codes[code] = (now + CODE_SECONDS, user, q["client_id"], q["redirect_uri"], q["code_challenge"])
         return code
 
-    def redeem(self, f) -> bool:
-        """A code works once, even when the rest of the request is wrong."""
+    def redeem(self, f) -> str | None:
+        """The user who allowed this code. It works once, even when the rest of the request is wrong."""
         with self._lock:
             found = self._codes.pop(f.get("code", ""), None)
         if not found:
-            return False
-        expires, client_id, redirect_uri, challenge = found
+            return None
+        expires, user, client_id, redirect_uri, challenge = found
         digest = hashlib.sha256(f.get("code_verifier", "").encode()).digest()
-        return (expires > time.time() and f.get("client_id") == client_id and f.get("redirect_uri") == redirect_uri
+        good = (expires > time.time() and f.get("client_id") == client_id and f.get("redirect_uri") == redirect_uri
                 and self._ours(f)
                 and hmac.compare_digest(base64.urlsafe_b64encode(digest).decode().rstrip("="), challenge))
+        return user if good else None
 
 
 def install(app: FastAPI, oauth: OAuth, page: Path) -> None:
@@ -129,19 +138,18 @@ def install(app: FastAPI, oauth: OAuth, page: Path) -> None:
         q = dict(request.query_params)
         if not known_client(q.get("client_id", ""), q.get("redirect_uri", "")) or oauth.request_error(q):
             raise HTTPException(400, "授权请求无效，请回到 ChatGPT 重新连接")
-        if not oauth.auth.check(body.password, request.client.host if request.client else ""):
-            raise HTTPException(401, "密码不对")
-        return {"redirect": oauth.callback(q, code=oauth.new_code(q))}
+        user = oauth.accounts.login(body, request)
+        return {"redirect": oauth.callback(q, code=oauth.new_code(user, q))}
 
     @app.post("/oauth/token", include_in_schema=False)
     async def token(request: Request):
         f = {k: v for k, v in (await request.form()).items() if isinstance(v, str)}
-        kind = f.get("grant_type")
+        kind, user, error = f.get("grant_type"), None, "invalid_grant"
         if kind == "authorization_code":
-            error = "" if oauth.redeem(f) else "invalid_grant"
+            user = oauth.redeem(f)
         elif kind == "refresh_token":
-            error = "" if oauth.valid("refresh", f.get("refresh_token", "")) else "invalid_grant"
+            user = oauth.user("refresh", f.get("refresh_token", ""))
         else:
             error = "unsupported_grant_type"
-        return JSONResponse({"error": error} if error else oauth.tokens(), 400 if error else 200,
+        return JSONResponse(oauth.tokens(user) if user else {"error": error}, 200 if user else 400,
                             headers={"Cache-Control": "no-store"})

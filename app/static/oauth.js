@@ -4,7 +4,7 @@ document.getElementById('form').onsubmit = async (e) => {
   hint.textContent = '';
   try {
     const r = await api('/oauth/authorize' + location.search,
-      { method: 'POST', body: { password: document.getElementById('password').value }, quiet: true });
+      { method: 'POST', body: { username: document.getElementById('username').value, password: document.getElementById('password').value }, quiet: true });
     location.replace(r.redirect);
   } catch (err) {
     hint.textContent = err.message;

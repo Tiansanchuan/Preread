@@ -54,10 +54,19 @@ async function load() {
   box.replaceChildren(...(failed ? [el('p', {}, `登录没有完成：${failed}`)] : []), ...d.providers.map((p) => card(p, d.provider)));
 }
 
+async function showUser() {
+  const { user } = await api('/api/me');
+  if (!user) return; // no login on this server
+  document.getElementById('me').append(`当前用户：${user} `, el('button', {
+    onclick: async () => { await post('/logout'); location.href = '/login'; },
+  }, '退出'));
+}
+
 // Back from the sign-in page: show the new state, but keep the link while it is still needed.
 window.addEventListener('focus', async () => {
   if (!signingIn) return;
   const d = await api('/api/ai', { quiet: true }).catch(() => null);
   if (d && d.providers.some((p) => p.id === signingIn && p.ready)) load();
 });
+showUser();
 load();

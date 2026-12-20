@@ -1,4 +1,5 @@
 import re
+import threading
 from functools import lru_cache
 
 import spacy
@@ -6,9 +7,20 @@ import spacy
 ANALYZED_KINDS = {"text", "heading", "caption"}
 
 
+# One article is parsed at a time, whoever uploads it: parsing peaks near 500 MB on a 1 GB server.
+# Never take ArticleStore.lock while holding it: finish_ocr takes the two in the other order.
+PARSING = threading.Lock()
+_loading = threading.Lock()
+
+
 @lru_cache(maxsize=1)
-def get_nlp():
+def _load_nlp():
     return spacy.load("en_core_web_sm", exclude=["ner"])
+
+
+def get_nlp():
+    with _loading:  # two first calls at once would load the model twice
+        return _load_nlp()
 
 
 # Penn tags whose surface form is inflected (or proper-noun tags, where spaCy keeps the form as-is).

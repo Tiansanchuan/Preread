@@ -1,9 +1,9 @@
-from contextlib import closing
+from contextlib import AsyncExitStack, asynccontextmanager, closing
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlsplit
 
 from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
-from fastapi.responses import FileResponse, RedirectResponse
+from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -88,27 +88,60 @@ class CallbackIn(BaseModel):
     url: str
 
 
-def create_app(settings: Settings | None = None, ask=None, mcp_url=None) -> FastAPI:
-    """ask: the AI call (see ai.py). Without it there is no AI step (tests).
+def create_app(settings: Settings | None = None, ask_for=None, mcp_url=None) -> FastAPI:
+    """Signs users in and hands each request to the app of its user. Without a password, all is the owner's.
+
+    ask_for(settings, owner): the AI call of one user (see ai.py). Without it there is no AI step (tests).
     mcp_url: the app's public address; given, the ChatGPT tools are served on <mcp_url>/mcp."""
     settings = settings or Settings()
-    store = ArticleStore(settings.reading_dir)
-    dictionary = Dictionary(settings.ecdict_path)
-    tools = None
-    if mcp_url:
-        from . import mcp_server
-        tools = mcp_server.http_app(mcp_server.build(settings.db_path, dictionary), mcp_url)
-    app = FastAPI(title="vocab", lifespan=(lambda _: tools.router.lifespan_context(tools)) if tools else None)
-    if tools:
-        app.router.routes.extend(tools.routes)
-    step = AIStep(store, settings.db_path, dictionary, ask) if ask else None
-    if settings.auth_path.exists():
-        login = auth.Auth(settings.auth_path)
-        grants = oauth.OAuth(login, mcp_url) if mcp_url else None
-        auth.install(app, login, STATIC / "login.html", grants)
+    accounts = auth.Accounts(settings) if settings.auth_path.exists() else None
+    dictionary = Dictionary(settings.ecdict_path)  # shared
+    apps, tools = {}, []
+    for name in accounts or [auth.OWNER]:
+        owner = name == auth.OWNER
+        own = settings if owner else settings.user(name)
+        mcp = None
+        if mcp_url:
+            from . import mcp_server
+            mcp = mcp_server.http_app(mcp_server.build(own.db_path, dictionary), mcp_url)
+            tools.append(mcp)
+        apps[name] = user_app(own, dictionary, ask_for(own, owner) if ask_for else None, mcp)
+
+    @asynccontextmanager
+    async def lifespan(_):
+        async with AsyncExitStack() as stack:
+            for t in tools:
+                await stack.enter_async_context(t.router.lifespan_context(t))
+            yield
+
+    app = FastAPI(title="Preread", lifespan=lifespan, openapi_url=None)
+    if accounts:
+        grants = oauth.OAuth(accounts, mcp_url) if mcp_url else None
+        auth.install(app, accounts, STATIC / "login.html", grants)
         if grants:
             oauth.install(app, grants, STATIC / "oauth.html")
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+    @app.get("/api/me")
+    def me(request: Request):
+        return {"user": request.scope.get(auth.USER)}
+
+    async def to_user(scope, receive, send):
+        name = scope.get(auth.USER) if accounts else auth.OWNER
+        target = apps[name] if name else PlainTextResponse("Not Found", 404)  # a public path that is no page
+        await target(scope, receive, send)
+
+    app.mount("/", to_user)
+    return app
+
+
+def user_app(settings: Settings, dictionary: Dictionary, ask, mcp) -> FastAPI:
+    """Everything of one user. It knows no other user's folder."""
+    store = ArticleStore(settings.reading_dir)
+    app = FastAPI(title="vocab")
+    if mcp:
+        app.router.routes.extend(mcp.routes)
+    step = AIStep(store, settings.db_path, dictionary, ask) if ask else None
 
     def db():
         return closing(connect(settings.db_path))

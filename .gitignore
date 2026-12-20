@@ -1,6 +1,7 @@
 .venv/
 data/
 reading/
+/users/
 __pycache__/
 .pytest_cache/
 .superpowers/

@@ -177,10 +177,10 @@ def selected(c):
 
 def test_server_calls_the_ai_only_when_asked(tmp_path):
     fake = FakeAI()
-    c = TestClient(create_app(Settings(root=tmp_path), fake))
+    c = TestClient(create_app(Settings(root=tmp_path), lambda *_: fake))
     slug = selected(c)
     c.post("/api/manual", json={"text": "risk"})
-    TestClient(create_app(Settings(root=tmp_path), fake))  # a restart with an article waiting
+    TestClient(create_app(Settings(root=tmp_path), lambda *_: fake))  # a restart with an article waiting
     m = c.get(f"/api/articles/{slug}").json()
     assert fake.calls == [] and (m["stage"], m["ai_running"]) == ("needs_prep", False)
 
@@ -346,7 +346,7 @@ def test_another_batch_needs_a_finished_article(env):
 
 def test_server_finds_more(tmp_path):
     fake = FakeAI()
-    c = TestClient(create_app(Settings(root=tmp_path), fake))
+    c = TestClient(create_app(Settings(root=tmp_path), lambda *_: fake))
     slug = selected(c)
     c.post(f"/api/articles/{slug}/prep")
     assert c.post(f"/api/articles/{slug}/more").json() == {"added": 0}

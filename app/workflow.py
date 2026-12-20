@@ -13,7 +13,8 @@ from .db import now_iso
 def ingest(store, conn, slug, dictionary=None) -> str:
     meta = store.meta(slug)
     d = store.path(slug)
-    paragraphs, needs_ocr = ex.extract(d / meta["source_file"], d)
+    with textproc.PARSING:
+        paragraphs, needs_ocr = ex.extract(d / meta["source_file"], d)
     if needs_ocr:
         store.set_stage(slug, "needs_ocr")
         return "needs_ocr"
@@ -23,7 +24,8 @@ def ingest(store, conn, slug, dictionary=None) -> str:
 
 def process_paragraphs(store, conn, slug, paragraphs, dictionary=None) -> None:
     refs = ex.find_references_start(paragraphs)
-    sentences, tokens = textproc.analyze(paragraphs, dictionary)
+    with textproc.PARSING:
+        sentences, tokens = textproc.analyze(paragraphs, dictionary)
     store.write_json(slug, "doc.json", {"paragraphs": paragraphs, "refs_start": refs})
     store.write_json(slug, "sentences.json", sentences)
     store.write_json(slug, "tokens.json", tokens)

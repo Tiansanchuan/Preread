@@ -17,8 +17,13 @@ python -m venv .venv
 4. 回网页：预习 → 阅读 → 读完了 → 删除文章
 5. 每天到「复习」页复习
 
+## 多用户
+1. 主人先设密码：`.venv/Scripts/python -m app.cli set-password`，用户名固定是 `preread`
+2. 加一个人：`.venv/Scripts/python -m app.cli add-user alice`（小写字母、数字、`_`、`-`），然后重启服务
+3. 每个人的词库和文章互相看不到，数据在 `users/<用户名>/`；各自在「设置」页登录自己的 ChatGPT
+
 ## 备份
-`.venv/Scripts/python -m app.cli backup <路径>`（安全备份，服务运行时也可用）。
+`.venv/Scripts/python -m app.cli backup <路径>`（安全备份，服务运行时也可用；只含主人的词库，服务器上的 `deploy/backup.sh` 会备份所有人）。
 只有在服务已停止时，才可以直接复制 `data/vocab.db`。
 
 ## 测试

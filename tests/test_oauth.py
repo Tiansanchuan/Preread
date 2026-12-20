@@ -104,11 +104,11 @@ def test_callback_id_client(c):
 def test_tokens_and_cookies_do_not_mix(c, settings):
     t = exchange(c, get_code(c)).json()
     access, refresh = t["access_token"], t["refresh_token"]
-    a = auth.Auth(settings.auth_path)
-    session = a.new_session()
+    a = auth.Accounts(settings)
+    session = a.new_session(auth.OWNER)
     assert mcp(c, refresh).status_code == 401
     assert mcp(c, session).status_code == 401
-    assert not a.valid_session(access) and not a.valid_session(refresh)
+    assert a.session_user(access) is None and a.session_user(refresh) is None
     assert c.get("/api/articles", headers={"Authorization": f"Bearer {access}"}).status_code == 401
     assert c.post("/oauth/token", data={"grant_type": "refresh_token", "refresh_token": access, "client_id": CLIENT}).status_code == 400
     c.cookies.set(auth.COOKIE, session)
@@ -121,8 +121,8 @@ def test_forged_and_expired_tokens(c, settings, monkeypatch):
     good = t["access_token"]
     for bad in ("x", "..", "é", good[:-1] + ("0" if good[-1] != "0" else "1"), good.replace(".", ".9", 1)):
         assert mcp(c, bad.encode()if not bad.isascii() else bad).status_code == 401
-    other = oauth.OAuth(auth.Auth(settings.auth_path), "https://other.example")
-    assert not other.valid("access", good)  # bound to this server's address
+    other = oauth.OAuth(auth.Accounts(settings), "https://other.example")
+    assert other.user("access", good) is None  # bound to this server's address
     now = oauth.time.time()
     monkeypatch.setattr(oauth.time, "time", lambda: now + 3601)
     r = mcp(c, good)

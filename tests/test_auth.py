@@ -55,18 +55,18 @@ def test_secure_cookie_over_https(settings):
     assert "secure" in r.headers["set-cookie"].lower()
 
 
-@pytest.mark.parametrize("token", ["", ".", "x", "9999999999.", "9999999999.abc", "é.é"])
+@pytest.mark.parametrize("token", ["", ".", "x", "..", "preread.9999999999.", "preread.9999999999.abc", "é.é.é", "bob.9999999999.abc"])
 def test_forged_session(settings, token):
-    assert not auth.Auth(settings.auth_path).valid_session(token)
+    assert auth.Accounts(settings).session_user(token) is None
 
 
 def test_expired_session(settings, monkeypatch):
-    a = auth.Auth(settings.auth_path)
-    token = a.new_session()
-    assert a.valid_session(token)
+    a = auth.Accounts(settings)
+    token = a.new_session(auth.OWNER)
+    assert a.session_user(token) == auth.OWNER
     later = auth.time.time() + auth.SESSION_SECONDS + 1
     monkeypatch.setattr(auth.time, "time", lambda: later)
-    assert not a.valid_session(token)
+    assert a.session_user(token) is None
 
 
 def test_too_many_failures(settings, monkeypatch):

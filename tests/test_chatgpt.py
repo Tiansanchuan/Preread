@@ -131,7 +131,7 @@ def no_claude(monkeypatch):
 @pytest.fixture
 def web(tmp_path, gpt, no_claude, monkeypatch):
     monkeypatch.setattr(chatgpt, "check_id_token", lambda token, client, nonce: {"sub": "u1", "email": "me@x.com"})
-    app = create_app(Settings(root=tmp_path), Providers(tmp_path / "data" / "ai.json", gpt))
+    app = create_app(Settings(root=tmp_path), lambda s, owner: Providers(s.ai_path, gpt, owner))
     return TestClient(app, base_url="http://127.0.0.1:8765", follow_redirects=False)
 
 

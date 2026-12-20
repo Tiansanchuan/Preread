@@ -6,10 +6,13 @@
 #   update:      sudo git -C /opt/preread pull --ff-only && sudo bash /opt/preread/deploy/install.sh
 #   restore:     sudo systemctl stop preread
 #                sudo tar -xzf <backup>.tar.gz -C /var/lib/preread
-#                sudo rm -f /var/lib/preread/data/vocab.db-wal /var/lib/preread/data/vocab.db-shm
+#                sudo find /var/lib/preread -name 'vocab.db-*' -delete
 #                sudo chown -R preread:preread /var/lib/preread && sudo systemctl start preread
 #
-# Code: /opt/preread. Data: /var/lib/preread/{data,reading}. Backups: /var/backups/preread, daily, 14 kept.
+#   add a user:  sudo preread add-user <name> && sudo systemctl restart preread
+#   block one:   sudo rm /var/lib/preread/users/<name>/data/auth.json && sudo systemctl restart preread
+#
+# Code: /opt/preread. Data: /var/lib/preread/{data,reading}, other users in users/<name>/{data,reading}. Backups: /var/backups/preread, daily, 14 kept.
 set -euo pipefail
 
 CODE=/opt/preread
@@ -51,7 +54,7 @@ install -d -o preread -g preread -m 700 /var/backups/preread
 "$CODE/.venv/bin/pip" install -q --no-cache-dir -r "$CODE/requirements.txt"
 "$CODE/.venv/bin/python" -c 'import en_core_web_sm' 2>/dev/null || "$CODE/.venv/bin/python" -m spacy download en_core_web_sm
 
-# Admin command: preread set-password | status | backup <dest>
+# Admin command: preread set-password [user] | add-user <user> | backup <dest>
 cat > /usr/local/bin/preread <<EOF
 #!/bin/sh
 cd $CODE && exec sudo -u preread env VOCAB_HOME=$HOME_DIR TZ=$TZ $CODE/.venv/bin/python -m app.cli "\$@"

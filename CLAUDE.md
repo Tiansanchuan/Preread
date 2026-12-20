@@ -4,16 +4,16 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-Preread: a web app (FastAPI + SQLite + plain JS) for one user, a Chinese speaker living in the US. Before reading an English text, it finds the words they don't know, teaches them, shows the text annotated, and schedules FSRS reviews, building a lifelong personal vocabulary. UI copy is Chinese.
+Preread: a web app (FastAPI + SQLite + plain JS) for its owner, a Chinese speaker living in the US, and a few people the owner adds (about 3-5). Before reading an English text, it finds the words they don't know, teaches them, shows the text annotated, and schedules FSRS reviews, building a lifelong personal vocabulary. UI copy is Chinese.
 
 `docs/` is git-ignored, so these exist only on the owner's computer: `docs/design.md` (full spec; §3a covers the known-word model) and `docs/specs/` (one file per larger change, including planned ones).
 
 ## Rules that must hold
 
-- **No paid AI API.** The AI step runs on the owner's subscriptions only.
+- **No paid AI API.** The AI step runs on each user's own ChatGPT subscription; the owner may also use Claude.
 - **The AI is called only on a user action** (submitting the selection, or the button on the article page): never on startup, on a schedule, or as an automatic retry. A failure never switches to the other provider.
 - **The AI never writes `data/vocab.db` directly.** It produces JSON or Markdown files that the same code validates and imports. Everything else, including word selection and the known-word model, is local computation.
-- **`data/` and `reading/` hold the user's real data** and are git-ignored. Back up before mutating them. To try things, set `VOCAB_HOME=<dir>`: the app then uses `<dir>/data` and `<dir>/reading`.
+- **`data/`, `reading/` and `users/` hold the users' real data** and are git-ignored. Back up before mutating them. To try things, set `VOCAB_HOME=<dir>`: the app then uses `<dir>/data`, `<dir>/reading` and `<dir>/users`.
 - **Starting the server writes to the real DB**: migrations run on connect, and `queue_candidates` runs for every article in stage `study`.
 
 ## Commands
@@ -25,7 +25,8 @@ All commands use the venv interpreter (Windows paths; `.venv/bin/python` on Linu
 .venv/Scripts/python -m pytest tests/test_workflow.py::test_candidate_tiers -v   # one test
 .venv/Scripts/python -m app.cli serve                # http://127.0.0.1:8765 (--port N, --require-login, --mcp [HOST])
 .venv/Scripts/python -m app.cli backup <dest>        # safe DB copy while the server runs (not reading/)
-.venv/Scripts/python -m app.cli set-password         # turn on the login (data/auth.json); then restart
+.venv/Scripts/python -m app.cli set-password [user]  # turn on the login (data/auth.json), or change a password; then restart
+.venv/Scripts/python -m app.cli add-user <user>      # let one more person sign in; then restart
 .venv/Scripts/python scripts/build_ecdict.py         # download ECDICT and build data/ecdict.db
 ```
 
@@ -99,14 +100,16 @@ Entry types are `word` / `phrase` / `sense`. A phrase's `text` holds its lemmas 
 
 ## AI providers
 
-The choice of provider and model is made on `/settings` and kept in `data/ai.json`.
+Each user chooses provider and model on `/settings`; the choice is kept in their `data/ai.json`.
 
 - **ChatGPT** (default, `chatgpt.py`): "Sign in with ChatGPT", direct HTTPS calls to `api.openai.com/v1/responses` billed to the plan, no API key and no Codex. Tokens are in `data/chatgpt.json`; the refresh token rotates, so never copy that file to a second machine or a second `VOCAB_HOME`: sign in on each. OpenAI returns the browser to `127.0.0.1`, so on a server the user pastes the callback address into the settings page.
-- **Claude**: Claude Code headless, on the sign-in of the computer the app runs on.
+- **Claude**: Claude Code headless, on the sign-in of the computer the app runs on, so only the owner can choose it.
 
-## Login, MCP and deployment
+## Users, login, MCP and deployment
 
-**Login** (`auth.py`): one password, off while `data/auth.json` is missing (local use). When on, every path except `/login`, `/static/` and the MCP/OAuth paths below needs the signed session cookie.
+**Users**: `create_app` builds one `user_app` per user, each with its own DB, articles, AI sign-in and MCP server; only the dictionary and spaCy are shared. The owner (`preread`) stays at the root; the others live in `users/<name>/` with the same layout. Code inside `user_app` never sees another user, so there is no `user_id` anywhere. Accounts are read at startup. Deleting a user's `auth.json` blocks them and keeps their data. `textproc.PARSING` lets one article be parsed at a time, because the server has 1 GB of memory.
+
+**Login** (`auth.py`): user name and password, off while the owner's `data/auth.json` is missing (local use; everything is then the owner's). When on, every path except `/login`, `/static/` and the MCP/OAuth paths below needs the signed session cookie. The guard leaves the user in `scope[auth.USER]`, which picks the `user_app`.
 
 **MCP** (`mcp_server.py`, off unless `serve --mcp`): tools for the user's ChatGPT on `/mcp`, in the same process. `--mcp HOST` serves it as `https://HOST/mcp` and needs a password; plain `--mcp` is for this computer.
 - `get_due_words`: the same queue as the review page, without `extra`.
@@ -114,7 +117,7 @@ The choice of provider and model is made on `/settings` and kept in `data/ai.jso
 - `add_word`: looks up first; an existing entry is returned unchanged, unlike the vocab page.
 - `get_due_words` and `add_word` also show a card in the chat (MCP Apps, `static/mcp_card.html`) with phonetics and a read-aloud button. `INSTRUCTIONS` and the tool descriptions tell ChatGPT to leave the card as it is and not restate it. Raise the version in `CARD_URI` when that page changes.
 
-**OAuth** (`oauth.py`, on when both the login and `--mcp` are on): `/mcp` takes only its own bearer tokens, never the web cookie. ChatGPT is the only client, recognised by its fixed client ID and callback (public client, PKCE, nothing registered or fetched); the web password is the consent. Tokens are signed with the secret in `data/auth.json` and not stored, so a new password plus a restart cancels them.
+**OAuth** (`oauth.py`, on when both the login and `--mcp` are on): `/mcp` takes only its own bearer tokens, never the web cookie. ChatGPT is the only client, recognised by its fixed client ID and callback (public client, PKCE, nothing registered or fetched); a user's web password is the consent. Tokens name their user, are signed with the secret in that user's `auth.json` and are not stored, so a new password plus a restart cancels them.
 
 **Server**: the app listens on 127.0.0.1 only. A public server must run `serve --require-login` behind an HTTPS reverse proxy on the same machine. `deploy/install.sh` installs or updates an Ubuntu server (usage, update and restore steps are in its header); code and data live in separate folders there.
 

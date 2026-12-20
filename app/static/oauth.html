@@ -4,10 +4,10 @@
 <body><main>
   <h1>连接 ChatGPT</h1>
   <p>允许后，ChatGPT 可以查看今天要复习的词、保存复习评分、添加生词。</p>
-  <p class="hint">只有你刚刚在 ChatGPT 里点了连接，才需要输入密码。</p>
+  <p class="hint">只有你刚刚在 ChatGPT 里点了连接，才需要在这里登录。</p>
   <form class="card" id="form">
-    <input type="text" name="username" value="preread" autocomplete="username" hidden>
-    <input type="password" id="password" placeholder="Preread 密码" autocomplete="current-password" required autofocus>
+    <input type="text" id="username" name="username" placeholder="用户名" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus>
+    <input type="password" id="password" placeholder="Preread 密码" autocomplete="current-password" required>
     <button class="primary">允许</button>
     <p class="hint" id="hint"></p>
   </form>

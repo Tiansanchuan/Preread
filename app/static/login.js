@@ -3,7 +3,7 @@ document.getElementById('form').onsubmit = async (e) => {
   const hint = document.getElementById('hint');
   hint.textContent = '';
   try {
-    await api('/login', { method: 'POST', body: { password: document.getElementById('password').value }, quiet: true });
+    await api('/login', { method: 'POST', body: { username: document.getElementById('username').value, password: document.getElementById('password').value }, quiet: true });
   } catch (err) {
     hint.textContent = err.message;
     return;

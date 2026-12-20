@@ -50,5 +50,13 @@ class Settings:
         return self.data_dir / "ecdict.db"
 
     @property
+    def users_dir(self) -> Path:
+        """One folder per user other than the owner, each laid out like the root."""
+        return Path(self.root) / "users"
+
+    def user(self, name: str) -> "Settings":
+        return Settings(self.users_dir / name)
+
+    @property
     def reading_dir(self) -> Path:
         return Path(self.root) / "reading"
