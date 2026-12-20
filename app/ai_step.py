@@ -30,12 +30,19 @@ class AIStep:
 
     def run(self, slug) -> list[str]:
         """Returns warnings. Raises Busy or ai.AIError; the article then stays at its stage."""
+        return self._alone(slug, self._run)
+
+    def more(self, slug) -> int:
+        """Another batch of phrases and senses for an article that is done; returns how many were added."""
+        return self._alone(slug, self._more)
+
+    def _alone(self, slug, work):
         with self._lock:
             if slug in self._running:
                 raise Busy(slug)
             self._running.add(slug)
         try:
-            return self._run(slug)
+            return work(slug)
         finally:
             with self._lock:
                 self._running.discard(slug)
@@ -47,7 +54,7 @@ class AIStep:
         if stage == "needs_ocr":
             result = ai.ocr(self.ask, workflow.page_images(self.store, slug))
         else:
-            result = ai.prep(self.ask, workflow.write_prep_input(self.store, slug).read_text(encoding="utf-8"))
+            result, skipped = ai.prep(self.ask, *self._source(slug))
         with self.store.lock, self._db() as conn:
             # The call takes a while: the article may be gone by now.
             if not self.store.exists(slug) or self.store.meta(slug)["stage"] != stage:
@@ -58,12 +65,26 @@ class AIStep:
                 workflow.finish_ocr(self.store, conn, slug, self.dictionary)
                 return []
             (folder / "prep.json").write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
-            warnings = workflow.import_prep(self.store, conn, slug)
+            warnings = skipped + workflow.import_prep(self.store, conn, slug)
         try:
             self._fill_meanings()
         except ai.AIError as e:  # the article itself is done
             warnings.append(f"补释义没有完成：{e}")
         return warnings
+
+    def _source(self, slug):
+        with self._db() as conn:
+            owned = workflow.owned_items(self.store, conn, slug)
+        return workflow.write_prep_input(self.store, slug).read_text(encoding="utf-8"), owned
+
+    def _more(self, slug) -> int:
+        if self.store.meta(slug)["stage"] != "study":
+            return 0
+        found, _ = ai.more(self.ask, *self._source(slug))
+        with self.store.lock, self._db() as conn:
+            if not self.store.exists(slug) or self.store.meta(slug)["stage"] != "study":
+                return 0
+            return workflow.add_found(self.store, conn, slug, found)
 
     def _missing(self) -> list[dict]:
         with self._db() as conn:

@@ -136,6 +136,16 @@ def active_phrases(conn):
         "SELECT * FROM entries WHERE type='phrase' AND state IN ('new','learning') ORDER BY id")]
 
 
+def all_phrases(conn):
+    return [dict(r) for r in conn.execute("SELECT * FROM entries WHERE type='phrase' ORDER BY id")]
+
+
+def all_senses(conn) -> list[tuple[str, str]]:
+    """(word, meaning) of every saved sense."""
+    return [tuple(r) for r in conn.execute("SELECT w.text, s.meaning FROM entries s JOIN entries w ON w.id=s.parent_id"
+                                           " WHERE s.type='sense' ORDER BY s.id")]
+
+
 def display_text(conn, entry) -> str:
     if entry["type"] == "sense":
         parent = get_entry(conn, entry["parent_id"])

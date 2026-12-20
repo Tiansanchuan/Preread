@@ -1,4 +1,4 @@
-Explain the selected words of this article.
+Explain the selected words of this article. They may be only some of the words the learner selected; explain just the ones listed.
 
 `meaning`: the sense in this context, at most 30 characters. `note`: word roots, a memory hint or usage, at most 40 characters, may be empty; say something the meaning does not already say. `sentence`: the id of the sentence that best shows the meaning. `sentence_zh`: a natural, faithful Chinese translation of that whole sentence (always fill it).
 

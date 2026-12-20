@@ -228,11 +228,20 @@ def create_app(settings: Settings | None = None, ask=None, mcp_url=None) -> Fast
     @app.post("/api/articles/{slug}/prep")
     def run_ai_step(slug: str):
         """Blocks until the AI step is done (about a minute)."""
+        warnings = call_ai(slug, lambda: step.run(slug))
+        return {**with_ai(store.meta(slug)), "warnings": warnings}
+
+    @app.post("/api/articles/{slug}/more")
+    def find_more(slug: str):
+        """Another batch of phrases and senses for a finished article. Blocks like the AI step."""
+        return {"added": call_ai(slug, lambda: step.more(slug))}
+
+    def call_ai(slug, work):
         need(slug)
         if not step:
             raise HTTPException(400, "AI 没有开启")
         try:
-            warnings = step.run(slug)
+            result = work()
         except Busy:
             raise HTTPException(409, "这篇文章正在处理")
         except ai.AIError as e:
@@ -240,7 +249,7 @@ def create_app(settings: Settings | None = None, ask=None, mcp_url=None) -> Fast
         except (ValueError, KeyError, TypeError) as e:
             raise HTTPException(502, f"返回的内容无法导入：{e}")
         need(slug)
-        return {**with_ai(store.meta(slug)), "warnings": warnings}
+        return result
 
     @app.delete("/api/articles/{slug}")
     def delete_article(slug: str):

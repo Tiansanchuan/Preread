@@ -172,6 +172,7 @@ async function renderStudy() {
   }
   if (d.phrases.length) main.append(el('h2', {}, `短语（${d.phrases.length}）`), ...d.phrases.map((p) => candCard('phrase', p, p.text, showNote)));
   if (d.senses.length) main.append(el('h2', {}, `熟词僻义（${d.senses.length}）`), ...d.senses.map((s) => candCard('sense', s, s.word, showNote)));
+  main.append(moreNode());
   main.append(el('p', {}, el('button', { class: 'primary', onclick: () => document.querySelector('[data-tab=read]').click() }, '去读原文 →')));
 }
 
@@ -220,6 +221,24 @@ function entryActions(w) {
   return el('div', { class: 'actions' },
     el('span', { class: 'badge' }, w.state === 'known' ? '已标为会了' : '不学'),
     undoBtn(() => api(`/api/entries/${w.id}/state`, { method: 'POST', body: { state: 'new' } })));
+}
+
+// Calls the AI once per click.
+function moreNode() {
+  const hint = el('span', { class: 'hint' }, ' AI 先挑最容易误解的；不够可以再找，会用掉一些订阅额度。');
+  const btn = el('button', { onclick: async () => {
+    btn.disabled = true;
+    hint.textContent = ' 正在找，可能要一分钟左右…';
+    try {
+      const { added } = await api(`/api/articles/${slug}/more`, { method: 'POST', quiet: true });
+      if (added && mode === 'study') await renderStudy();
+      else hint.textContent = added ? ` 加了 ${added} 个` : ' 没有更多值得学的了';
+    } catch (e) {
+      hint.textContent = ` 没有完成：${e.message}`;
+    }
+    btn.disabled = false;
+  } }, '再找一批短语和僻义');
+  return el('p', {}, btn, hint);
 }
 
 function candCard(kind, c, title, showNote) {

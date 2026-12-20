@@ -134,7 +134,12 @@ def write_prep_input(store, slug) -> Path:
     lines = [f"# {meta['title']}", "", "## Selected words (lemma: sentence ids)"]
     lines += [f"- {l}: {', '.join(map(str, sorted(where.get(l, set()))[:3]))}" for l in selection]
     lines += ["", "## Sentences"]
-    lines += [f"[{s['id']}] {s['text']}" for s in _body_sentences(store, slug)]
+    para = None
+    for s in _body_sentences(store, slug):  # one line each, a blank line between paragraphs: ai.py cuts there
+        if para not in (None, s["para"]):
+            lines.append("")
+        para = s["para"]
+        lines.append(f"[{s['id']}] {' '.join(s['text'].split())}")
     path = store.path(slug) / "prep_input.md"
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return path
@@ -183,6 +188,50 @@ def import_prep(store, conn, slug) -> list[str]:
     queue_candidates(store, conn, slug)
     store.set_stage(slug, "study")
     return warnings
+
+
+def add_found(store, conn, slug, found) -> int:
+    """Append another batch of phrases and senses to a finished article; returns how many."""
+    with store.lock:
+        n = len(store.read_json(slug, "sentences.json"))
+        new, _ = prep_import.validate({"phrases": found["phrases"], "senses": found["senses"]}, (), n)
+        clean = store.read_json(slug, "prep_clean.json")
+        for kind in ("phrases", "senses"):
+            clean[kind] += new[kind]  # at the end: study_state.json refers to the positions
+        store.write_json(slug, "prep_clean.json", clean)
+        queue_candidates(store, conn, slug)
+        return len(new["phrases"]) + len(new["senses"])
+
+
+def owned_items(store, conn, slug) -> list[dict]:
+    """The user's phrases and senses, in any state, that occur in this article, and what the AI already found in it:
+    the next AI call must not spend its limit on them. sentences: where the text occurs; found_in: where the AI
+    found this sense."""
+    refs = store.read_json(slug, "doc.json")["refs_start"]
+    body = {pid: toks for pid, toks in store.read_json(slug, "tokens.json").items() if refs is None or int(pid) < refs}
+    where = {}
+    for toks in body.values():
+        for t in toks:
+            where.setdefault(t["l"], set()).add(t["n"])
+    out = {}
+
+    def add(kind, text, meaning, sentences, found_in=()):
+        o = out.setdefault((kind, text, meaning if kind == "sense" else ""),
+                           {"kind": kind, "text": text, "meaning": meaning, "sentences": set(), "found_in": set()})
+        o["sentences"] |= set(sentences)
+        o["found_in"] |= set(found_in)
+
+    for sp in _phrase_spans(conn, body, vocab.all_phrases(conn)):
+        add("phrase", sp["text"], sp["meaning"], [sp["n"]])
+    for lemma, meaning in vocab.all_senses(conn):
+        if lemma in where:
+            add("sense", lemma, meaning, where[lemma])
+    clean = store.read_json(slug, "prep_clean.json") or {}
+    for p in clean.get("phrases", []):
+        add("phrase", p["text"], p["meaning"], [p["sentence"]])
+    for s in clean.get("senses", []):
+        add("sense", s["word"], s["meaning"], {s["sentence"]} | where.get(s["word"], set()), [s["sentence"]])
+    return list(out.values())
 
 
 # ---------- lemma fix: a selected word was reduced to the wrong base (routing -> rout) ----------
@@ -473,13 +522,14 @@ def missing_meanings(store, conn) -> list[dict]:
 
 # ---------- reading ----------
 
-def _phrase_spans(conn, tokens):
+def _phrase_spans(conn, tokens, phrases=None):
+    """phrases: the ones to look for; by default those that are new or learning."""
     by_first = {}
     for pid, toks in tokens.items():
         for i, t in enumerate(toks):
             by_first.setdefault(t["l"], []).append((pid, i))
     spans = []
-    for ph in vocab.active_phrases(conn):
+    for ph in vocab.active_phrases(conn) if phrases is None else phrases:
         seq = ph["text"].split()
         for pid, i in by_first.get(seq[0], []):
             toks = tokens[pid]
@@ -487,7 +537,7 @@ def _phrase_spans(conn, tokens):
             if len(window) == len(seq) and [t["l"] for t in window] == seq \
                     and all(t["n"] == window[0]["n"] for t in window):
                 spans.append({"id": ph["id"], "state": ph["state"], "text": ph["text"],
-                              "meaning": ph["meaning"], "para": int(pid),
+                              "meaning": ph["meaning"], "para": int(pid), "n": window[0]["n"],
                               "s": window[0]["s"], "e": window[-1]["e"]})
     return spans
 

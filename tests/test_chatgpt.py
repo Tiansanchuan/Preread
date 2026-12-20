@@ -26,7 +26,7 @@ class OpenAI:
             return httpx.Response(200, json={"access_token": f"a{len(self.requests)}", "refresh_token": "r2",
                                              "id_token": "id", "expires_in": 3600, "scope": f"openid {PLAN_SCOPE}"})
         if r.url.path == "/v1/models":
-            return httpx.Response(200, json={"models": [{"slug": "gpt-5.6-luna", "visibility": "list"},
+            return httpx.Response(200, json={"models": [{"slug": "gpt-6.3-astra", "visibility": "list"},
                                                         {"slug": "gpt-6-sol", "visibility": "list"},
                                                         {"slug": "x", "visibility": "hidden"}]})
         return self.answer or httpx.Response(200)
@@ -152,7 +152,7 @@ def test_sign_in_on_this_computer(web, openai):
     back = web.get("/auth/callback", params={"state": q["state"], "code": "k", "client_id": "c1"})
     assert back.headers["location"] == "/settings"
     p = view(web)[1]["chatgpt"]
-    assert p["ready"] and p["account"] == "me@x.com" and p["models"] == ["gpt-5.6-luna", "gpt-6-sol"]
+    assert p["ready"] and p["account"] == "me@x.com" and p["models"] == ["gpt-6.3-astra", "gpt-6-sol"]
     again = web.get("/auth/callback", params={"state": q["state"], "code": "k", "client_id": "c1"})
     assert "error=" in again.headers["location"]  # works once
 

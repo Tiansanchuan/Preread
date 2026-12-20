@@ -10,7 +10,7 @@ from . import ai
 from .chatgpt import ChatGPT
 
 NAMES = {"chatgpt": "ChatGPT", "claude": "Claude"}  # the first is the default
-DEFAULT_MODEL = {"chatgpt": "gpt-5.6-luna", "claude": "auto"}
+DEFAULT_MODEL = {"chatgpt": "gpt-6.3-astra", "claude": "auto"}
 CLAUDE_MODELS = ["auto", "opus", "sonnet", "haiku"]  # auto: ai.MODELS, a model per task
 
 
