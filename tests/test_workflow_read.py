@@ -36,10 +36,6 @@ def test_mark_word_actions(store, conn):
     eid = workflow.mark_word(store, conn, slug, "novel", 1, "unknown")
     assert vocab.get_entry(conn, eid)["state"] == "learning"
     assert vocab.latest_sentence(conn, eid)["sentence"] == "The cost is novel."
-    sid = workflow.mark_word(store, conn, slug, "novel", 1, "sense")
-    assert vocab.get_entry(conn, sid)["type"] == "sense"
-    v = workflow.read_view(store, conn, slug)
-    assert v["senses"][0]["id"] == sid
     workflow.mark_word(store, conn, slug, "novel", 1, "ignored")
     assert vocab.get_entry(conn, eid)["state"] == "ignored"
 
@@ -129,14 +125,22 @@ def test_submit_selection_and_import_guards(store, conn):
     assert vocab.find(conn, "phrase", "a b") is None
 
 
-def test_mark_sense_twice_and_bad_action(store, conn):
+def test_sense_is_marked_in_its_sentence(store, conn):
     slug = setup(store, conn)
-    a = workflow.mark_word(store, conn, slug, "novel", 1, "sense")
-    b = workflow.mark_word(store, conn, slug, "novel", 1, "sense")
-    assert a == b and len(store.read_json(slug, "local_senses.json")) == 1
+    (store.path(slug) / "prep.json").write_text(
+        '{"words": {"cost": {"meaning": "成本"}}, "senses": [{"word": "novel", "sentence": 1, "meaning": "新颖的"}]}',
+        encoding="utf-8")
+    workflow.import_prep(store, conn, slug)
+    span, = workflow.read_view(store, conn, slug)["senses"]
+    assert vocab.get_entry(conn, span["id"])["type"] == "sense" and span["meaning"] == "新颖的"
+
+
+def test_mark_word_refuses_other_actions(store, conn):
+    slug = setup(store, conn)
     n = conn.execute("SELECT COUNT(*) FROM entries").fetchone()[0]
-    with pytest.raises(ValueError):
-        workflow.mark_word(store, conn, slug, "brandnew", 1, "bogus")
+    for action in ("sense", "bogus"):
+        with pytest.raises(ValueError):
+            workflow.mark_word(store, conn, slug, "brandnew", 1, action)
     assert conn.execute("SELECT COUNT(*) FROM entries").fetchone()[0] == n
 
 

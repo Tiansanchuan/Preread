@@ -1,4 +1,7 @@
+from .config import MAX_POINTS
+
 KINDS = {"phrasal_verb", "idiom", "slang", "expression"}
+POINT_KINDS = {"word", "phrase", "sense"}
 
 
 def _s(v) -> str:
@@ -68,3 +71,20 @@ def validate(prep, selected, n_sentences, dropped=()):
                               "note": _s(se.get("note")), "sentence": sent(se.get("sentence")),
                               "sentence_zh": _s(se.get("sentence_zh"))})
     return out, warnings
+
+
+def validate_translation(raw) -> dict:
+    """One translated sentence: {zh, structure, points}. Points without a meaning or of the wrong shape are left out."""
+    if not isinstance(raw, dict) or not _s(raw.get("zh")):
+        raise ValueError("没有译文")
+    points = []
+    for p in raw.get("points") or []:
+        if not isinstance(p, dict) or p.get("kind") not in POINT_KINDS:
+            continue
+        text = " ".join(_s(p.get("text")).split())
+        words = [_s(w).lower() for w in p.get("words") or [] if _s(w)] or text.lower().split()
+        if not _s(p.get("meaning")) or not words or (p["kind"] == "phrase") != (len(words) > 1):
+            continue
+        points.append({"kind": p["kind"], "text": text or " ".join(words), "words": words, "meaning": _s(p["meaning"]),
+                       "note": _s(p.get("note")), "saved": p["saved"] if isinstance(p.get("saved"), int) else 0})
+    return {"zh": _s(raw["zh"]), "structure": _s(raw.get("structure")), "points": points[:MAX_POINTS]}

@@ -19,10 +19,11 @@ from pathlib import Path
 import pymupdf
 
 from .config import MIN_ITEMS, WORDS_PER_ITEM
-from .prep_import import KINDS
+from .prep_import import KINDS, POINT_KINDS
 
 PROMPTS = Path(__file__).parent / "prompts"
-MODELS = {"words": "sonnet", "phrases": "opus", "ocr": "sonnet", "meanings": "sonnet"}
+MODELS = {"words": "sonnet", "phrases": "opus", "ocr": "sonnet", "meanings": "sonnet", "translate": "sonnet",
+          "phrase": "sonnet"}
 TIMEOUT = 900
 OCR_BATCH = 10  # pages per call
 SPLIT_ABOVE, PART_CHARS, CONTEXT_CHARS = 12000, 8000, 500  # a longer article is searched for phrases in parts
@@ -60,6 +61,10 @@ SCHEMAS = {
         senses=_arr(_obj(word=_S, rank=_I, **_EXPLAIN))),
     "ocr": _obj(markdown=_S),
     "meanings": _obj(items=_arr(_obj(id=_I, meaning=_S, note=_S, sentence_zh=_S))),
+    "phrase": _obj(text=_S, words=_arr(_S), kind={"type": "string", "enum": sorted(KINDS)}, meaning=_S, note=_S,
+                   sentence_zh=_S, saved=_I),
+    "translate": _obj(zh=_S, structure=_S, points=_arr(_obj(
+        kind={"type": "string", "enum": sorted(POINT_KINDS)}, text=_S, words=_arr(_S), meaning=_S, note=_S, saved=_I))),
 }
 
 
@@ -306,3 +311,13 @@ def ocr(ask, images) -> str:
 
 def meanings(ask, items: list[dict]) -> list[dict]:
     return ask("meanings", json.dumps(items, ensure_ascii=False))["items"]
+
+
+def phrase(ask, source: str) -> dict:
+    """The complete phrase behind some selected words (workflow.phrase_input)."""
+    return _timed(ask, "phrase", "phrase", source)
+
+
+def translate(ask, source: str) -> dict:
+    """One sentence (workflow.translation_input)."""
+    return _timed(ask, "translate", "translate", source)

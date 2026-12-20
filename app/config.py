@@ -12,6 +12,7 @@ SKIP_P = 0.9   # p(known) at or above this: candidate hidden, assumed known
 PICK_P = 0.5   # p(known) below this: candidate pre-checked as unknown
 WORDS_PER_ITEM = 200  # the AI may report one phrase or sense per this many words of the article (2 per 400)
 MIN_ITEMS = 5         # but at least this many for a short article
+MAX_POINTS = 5        # what a translated sentence may list as hard
 PAPER_IGNORE = frozenset(
     "fig figure table et al eq eqs cf vs etc ie eg viz ibid appendix".split()
 )

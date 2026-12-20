@@ -29,6 +29,13 @@ table { width:100%; border-collapse: collapse; } td, th { border-bottom:1px soli
 .figure { border:1px dashed var(--line); border-radius:8px; padding:10px; color:var(--muted); cursor:pointer; margin: 12px 0; text-align:center; }
 #popup { position:absolute; z-index:10; width:340px; background:#fff; border:1px solid var(--line); border-radius:10px; box-shadow:0 8px 24px rgba(0,0,0,.12); padding:12px; }
 #popup .actions, .card .actions { display:flex; gap:6px; flex-wrap:wrap; margin-top:8px; }
+#popup .head { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+#popup .marked + .marked { border-top:1px solid var(--line); margin-top:10px; padding-top:10px; }
+.translation { margin-top:-4px; border-left:3px solid var(--accent); }
+.translation .head { align-items:flex-start; } .translation .head .meaning { flex:1; margin:0; } .translation .head button { flex-shrink:0; }
+.translation .head { flex-wrap:wrap; } .translation .space { flex:1; } .translation > .ex { margin-top:6px; }
+.translation .point { display:flex; gap:10px; align-items:flex-start; justify-content:space-between; border-top:1px solid var(--line); margin-top:8px; padding-top:8px; }
+.translation .point button, .translation .point .badge { flex-shrink:0; }
 #phrase-btn { position:absolute; z-index:11; }
 #modal { position:fixed; inset:0; background:rgba(0,0,0,.6); display:flex; align-items:center; justify-content:center; z-index:20; }
 #modal img { max-width:95vw; max-height:95vh; background:#fff; }
@@ -51,7 +58,6 @@ details.hidden-words { margin-top: 24px; } details.hidden-words summary { cursor
 .calib-actions { display:flex; gap:12px; justify-content:center; margin: 16px 0; }
 .calib-actions button { font-size: 18px; padding: 8px 28px; }
 .para.code { font-family: Consolas, "Courier New", monospace; white-space: pre-wrap; background:#f6f8fa; border:1px solid var(--line); border-radius:6px; padding:8px 12px; font-size:14px; }
-.card.compact { padding:10px 14px; margin:8px 0; } .card.compact .word { font-size:18px; } .card.compact .meaning { font-size:16px; margin:4px 0; }
 .filters { display:flex; flex-wrap:wrap; gap:8px; align-items:center; } .nowrap { white-space:nowrap; }
 .form { display:grid; gap:8px; margin:8px 0; }
 .field { display:grid; grid-template-columns: 5em 1fr; gap:8px; align-items:start; }
@@ -67,3 +73,24 @@ textarea { width:100%; resize:vertical; }
 details summary { cursor:pointer; color: var(--muted); font-size:14px; }
 .ok { color:#16a34a; }
 section.day h2 { font-size:16px; margin:22px 0 4px; }
+.study { display:grid; grid-template-columns: 136px minmax(0, 1fr); gap:20px; }
+.study-side { position:sticky; top:60px; align-self:start; display:flex; flex-direction:column; gap:4px; }
+.study-side button { display:flex; justify-content:space-between; gap:6px; border-color:transparent; background:none; text-align:left; }
+.study-side button:hover { background:#f3f4f6; } .study-side button.on { background:#e0e7ff; color:#1e40af; font-weight:600; }
+.study-side .count { color:var(--muted); font-weight:400; }
+.study-options { display:flex; flex-wrap:wrap; gap:4px 16px; }
+.study-card { padding:8px 12px; margin:6px 0; } .study-card .head { cursor:pointer; }
+.study-card .word { font-size:18px; } .study-card .meaning { flex:1; min-width:0; margin:0; font-size:15px; }
+.study-card:not(.open) .meaning { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.study-card .head button { padding:2px 8px; font-size:14px; } .study-card .head .toggle { border:none; background:none; padding:0 2px; color:var(--muted); }
+.study-card .phon { font-size:14px; }
+.study-card .quick { display:flex; gap:6px; align-items:center; flex-shrink:0; }
+.study-card .details { margin:6px 0 4px 26px; }
+@media (min-width: 1140px) { .study { margin-left:-156px; } }
+@media (max-width: 700px) {
+  .study { grid-template-columns: minmax(0, 1fr); gap:8px; }
+  .study-side { top:46px; z-index:4; flex-direction:row; background:var(--bg); padding:6px 0; overflow-x:auto; }
+  .study-side button { white-space:nowrap; padding:4px 10px; }
+  .study-card .head { flex-wrap:wrap; gap:4px 8px; } .study-card .quick { margin-left:auto; }
+  .study-card .meaning { order:1; flex-basis:100%; }
+}

@@ -11,7 +11,7 @@ Preread: a web app (FastAPI + SQLite + plain JS) for its owner, a Chinese speake
 ## Rules that must hold
 
 - **No paid AI API.** The AI step runs on each user's own ChatGPT subscription; the owner may also use Claude.
-- **The AI is called only on a user action** (submitting the selection, or the button on the article page): never on startup, on a schedule, or as an automatic retry. A failure never switches to the other provider.
+- **The AI is called only on a user action** (submitting the selection, or a button on the article page): never on startup, on a schedule, or as an automatic retry. A failure never switches to the other provider.
 - **The AI never writes `data/vocab.db` directly.** It produces JSON or Markdown files that the same code validates and imports. Everything else, including word selection and the known-word model, is local computation.
 - **`data/`, `reading/` and `users/` hold the users' real data** and are git-ignored. Back up before mutating them. To try things, set `VOCAB_HOME=<dir>`: the app then uses `<dir>/data`, `<dir>/reading` and `<dir>/users`.
 - **Starting the server writes to the real DB**: migrations run on connect, and `queue_candidates` runs for every article in stage `study`.
@@ -62,6 +62,12 @@ Each article is a folder `reading/<slug>/` of JSON files, not DB rows. A stage i
 6. **Import** (`import_prep`): applies `lemma_fix` (renames), then validates, then applies `drop` (removes non-vocabulary words entirely) and the explanations. `queue_candidates` then adds every phrase and sense as a `new` entry; one already in the vocabulary keeps its state. If a re-import brings other candidates, `_discard_queued` first deletes the untouched entries that only this article added.
 7. **Study and read** (`study_view`, `read_view`): "done reading" applies reading-encounter reviews. Phrases are marked where their words stand side by side; `_split_phrase_spans` also marks an article's own phrases when they are split (figure it out).
 
+**Translating one sentence** (read page, `AIStep.translate`): the AI gets the sentence, two sentences on each side and the saved entries that occur in it, and returns the translation and up to `MAX_POINTS` hard points. `translations.json` keeps them, so a sentence is paid for once. A sentence that the AI translated on the way (prep, an added phrase, done reading) is shown without a call, with the entries that have it as an example as its points (`_translated_on_the_way`); the user may still ask the AI about it (`detailed`). A point enters the vocabulary only when the user adds it (`workflow.learn_point`): an entry it already has (`_point_entry`: the id the AI names in `saved`, then the lemmas) is used, never a second one.
+
+**Adding a phrase while reading** (`AIStep.phrase`): the AI turns the selected words into the complete phrase and explains it. `save_phrase` adds it as `learning`, with the same check for an existing entry, and appends it to `prep_clean.json`, so it is marked in the text and listed on the study page. If the call fails nothing is added; the user may then add the words as selected (`add_user_phrase`).
+
+**Done reading** also calls the AI (`AIStep.explain`) when `to_explain` finds something: entries without a meaning, and those being learned from this article whose sentence has no translation. A meaning that is there stays.
+
 `ArticleStore.lock` is a process-wide `RLock`. Read-modify-write of an article's JSON files (selection, study state) must hold it.
 
 ## Vocabulary and reviews
@@ -83,7 +89,7 @@ Entry types are `word` / `phrase` / `sense`. A phrase's `text` holds its lemmas 
 
 **Into `learning`**: the first rating of a `new` entry, or `review.start_learning`, which skips the queue: the entry is due at once and has no FSRS card until its first review. `vocab.set_state` refuses `learning`.
 
-**Manual adding** (`manual.py`, vocab page): look up a word/phrase (lemmatized), show the existing entry with editable sentences and phrases, or add it as `learning` with a `manual` judgment. Sentences go to `occurrences` with source `手动添加`; re-adding an entry resets its `created_at` to today. A meaning left empty is filled by the next prep through `missing_meanings`. The vocab list is grouped by local day of `created_at`.
+**Manual adding** (`manual.py`, vocab page): look up a word/phrase (lemmatized), show the existing entry with editable sentences and phrases, or add it as `learning` with a `manual` judgment. Sentences go to `occurrences` with source `手动添加`; re-adding an entry resets its `created_at` to today. A meaning left empty is filled by the next prep or "done reading" through `missing_meanings`. The vocab list is grouped by local day of `created_at`.
 
 ## Known-word model
 

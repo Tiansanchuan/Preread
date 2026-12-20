@@ -42,6 +42,15 @@ class PhraseIn(BaseModel):
     end: int
 
 
+class TranslateIn(BaseModel):
+    sentence: int
+
+
+class PointIn(BaseModel):
+    sentence: int
+    point: int
+
+
 class ClickIn(BaseModel):
     entry_ids: list[int]
 
@@ -269,6 +278,31 @@ def user_app(settings: Settings, dictionary: Dictionary, ask, mcp) -> FastAPI:
         """Another batch of phrases and senses for a finished article. Blocks like the AI step."""
         return {"added": call_ai(slug, lambda: step.more(slug))}
 
+    @app.post("/api/articles/{slug}/translate")
+    def translate(slug: str, body: TranslateIn):
+        """Blocks until the sentence is translated; the read view then has it."""
+        call_ai(slug, lambda: step.translate(slug, body.sentence))
+        return {"ok": True}
+
+    @app.post("/api/articles/{slug}/translate/learn")
+    def learn_point(slug: str, body: PointIn):
+        need(slug)
+        try:
+            with db() as conn:
+                return {"id": workflow.learn_point(store, conn, slug, body.sentence, body.point)}
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+
+    @app.post("/api/articles/{slug}/phrases/explained")
+    def explained_phrase(slug: str, body: PhraseIn):
+        """The AI completes and explains the selected phrase. Blocks until it is added; returns its card."""
+        return call_ai(slug, lambda: step.phrase(slug, body.para, body.start, body.end))
+
+    @app.post("/api/articles/{slug}/explain")
+    def explain_added(slug: str):
+        """Explains what was added by hand. Blocks; returns the cards."""
+        return call_ai(slug, lambda: step.explain(slug))
+
     def call_ai(slug, work):
         need(slug)
         if not step:
@@ -369,7 +403,8 @@ def user_app(settings: Settings, dictionary: Dictionary, ask, mcp) -> FastAPI:
     def done(slug: str):
         need(slug)
         with db() as conn:
-            return {"reviewed": workflow.finish_reading(store, conn, slug)}
+            return {"reviewed": workflow.finish_reading(store, conn, slug),
+                    "to_explain": len(workflow.to_explain(store, conn, slug)) if step else 0}
 
     # ----- dictionary / entries -----
     @app.get("/api/dict/{word}")

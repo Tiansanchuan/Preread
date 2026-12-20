@@ -41,7 +41,7 @@ def test_full_flow(tmp_path):
     assert read["states"]["mitigate"]["state"] == "learning"
     assert c.post(f"/api/articles/{slug}/mark", json={"lemma": "risk", "sentence": 0, "action": "unknown"}).status_code == 200
     assert c.post(f"/api/articles/{slug}/clicked", json={"entry_ids": [wid]}).status_code == 200
-    assert c.post(f"/api/articles/{slug}/done").json() == {"reviewed": 0}
+    assert c.post(f"/api/articles/{slug}/done").json() == {"reviewed": 0, "to_explain": 0}
     assert c.get("/api/dict/mitigate").json()["entry"]["id"] == wid
 
     v = c.get("/api/vocab", params={"state": "learning"}).json()
@@ -142,6 +142,6 @@ def test_ignored_word_is_never_annotated_or_reviewed(tmp_path):
     cands = c.get(f"/api/articles/{second}/candidates").json()
     assert "mitigate" not in {w["lemma"] for g in ("words", "hidden", "proper") for w in cands[g]}
     assert c.get(f"/api/articles/{second}/read").json()["states"]["mitigate"]["state"] == "ignored"
-    assert c.post(f"/api/articles/{second}/done").json() == {"reviewed": 0}
+    assert c.post(f"/api/articles/{second}/done").json() == {"reviewed": 0, "to_explain": 0}
     assert c.get("/api/review/due").json() == {"cards": [], "waiting": 0}
     assert [w["text"] for w in c.get("/api/vocab?state=ignored").json()["items"]] == ["mitigate"]

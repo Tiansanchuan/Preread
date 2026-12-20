@@ -1,9 +1,11 @@
 import json
+import sqlite3
 
 import pytest
 
 from app import judgments, review, vocab, workflow
 from app.dictionary import Dictionary
+from tests.conftest import make_dict
 from tests.test_workflow import make
 
 NO_DICT = "none.db"
@@ -78,3 +80,16 @@ def test_study_view_lists_learning_words_seen_again(store, conn, tmp_path):
     assert set(seen) == {"researcher", "take into account"}
     assert seen["researcher"]["meaning"] == "研究员" and seen["researcher"]["example"].startswith("Researchers")
     assert seen["researcher"]["marks"] and seen["take into account"]["type"] == "phrase"
+
+
+def test_learning_words_seen_again_have_phonetics(store, conn, tmp_path):
+    make_dict(tmp_path, {"researcher": 1500}, name="phon")
+    db = sqlite3.connect(tmp_path / "phon.db")
+    db.execute("UPDATE dict SET phonetic = 'ri-search-er' WHERE word = 'researcher'")
+    db.commit()
+    db.close()
+    review.start_learning(conn, vocab.create_entry(conn, "word", "researcher", "new", meaning="研究员"))
+    slug = prepped(store, conn, tmp_path, {"words": {"mitigate": {"meaning": "缓解"}}})
+    workflow.import_prep(store, conn, slug)
+    view = workflow.study_view(store, conn, slug, Dictionary(tmp_path / "phon.db"))
+    assert {x["text"]: x["phonetic"] for x in view["learning"]}["researcher"] == "ri-search-er"

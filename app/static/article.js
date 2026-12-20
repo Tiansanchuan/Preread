@@ -137,43 +137,108 @@ async function runAI(meta) {
 }
 
 // ---------- study ----------
+// One section at a time, chosen on the side; cards are one line until opened.
+let section = sessionStorage.getItem('section:' + slug) || 'words';
+const flipped = new Set(); // cards whose open state differs from "全部展开"
+const expandAll = () => localStorage.getItem('expandAll') === '1';
+
 async function renderStudy() {
   mode = 'study';
   const d = await api(`/api/articles/${slug}/study`);
+  if (mode === 'study') drawStudy(d);
+}
+
+function drawStudy(d) {
+  const sections = [['words', '生词', d.words.length], ['phrases', '短语和僻义', d.phrases.length + d.senses.length]];
+  if (d.learning.length) sections.push(['learning', '正在学', d.learning.length]);
+  if (!sections.some(([key]) => key === section)) section = 'words';
   const showNote = localStorage.getItem('showNote') !== '0';
-  main.innerHTML = '';
+  const option = (key, checked, label, after) => el('label', {}, el('input', { type: 'checkbox', checked, onchange: (e) => {
+    localStorage.setItem(key, e.target.checked ? '1' : '0');
+    if (after) after();
+    drawStudy(d);
+  } }), ' ' + label);
+  const body = el('div', { class: 'study-body' },
+    el('div', { class: 'study-options' },
+      option('expandAll', expandAll(), '全部展开', () => flipped.clear()),
+      option('showNote', showNote, '显示词根 / 记忆提示')),
+    ...{ words: wordsSection, phrases: phrasesSection, learning: learningSection }[section](d, showNote),
+    el('p', {}, el('button', { class: 'primary', onclick: () => document.querySelector('[data-tab=read]').click() }, '去读原文 →')));
+  main.replaceChildren(el('div', { class: 'study' },
+    el('div', { class: 'study-side' }, ...sections.map(([key, label, count]) =>
+      el('button', { class: key === section ? 'on' : null, onclick: () => {
+        section = key;
+        sessionStorage.setItem('section:' + slug, key);
+        drawStudy(d);
+        if (main.getBoundingClientRect().top < 0) main.scrollIntoView();
+      } }, label, ' ', el('span', { class: 'count' }, count)))),
+    body));
+}
+
+function wordsSection(d, showNote) {
   const fresh = d.words.filter((w) => w.state === 'new');
-  main.append(el('p', {},
-    el('label', {}, el('input', { type: 'checkbox', checked: showNote, onchange: (e) => {
-      localStorage.setItem('showNote', e.target.checked ? '1' : '0'); renderStudy();
-    } }), ' 显示词根 / 记忆提示'),
-    fresh.length ? el('button', { style: 'margin-left:12px', onclick: async () => {
+  return [
+    el('p', { class: 'hint' }, '生词、短语和僻义会自动排进复习，每天最多 20 个新的，最近读的文章优先。不用学的在这里点掉。'),
+    fresh.length ? el('p', {}, el('button', { onclick: async () => {
       for (const w of fresh) await api(`/api/entries/${w.id}/study`, { method: 'POST' });
       renderStudy();
-    } }, `生词全部今天复习（${fresh.length}）`) : null));
-  main.append(el('p', { class: 'hint' }, '生词、短语和僻义会自动排进复习，每天最多 20 个新的，最近读的文章优先。不用学的在这里点掉。'));
-  main.append(el('h2', {}, `生词（${d.words.length}）`), ...d.words.map((w) => wordCard(w, showNote)));
-  if (d.dropped.length) main.append(el('p', { class: 'hint' }, '已排除（名称、代码等，不进复习，也不算会了）：',
-    ...d.dropped.map((l) => el('span', { class: 'chip' }, l, ' ', el('button', { class: 'link', onclick: async () => {
-      await api(`/api/articles/${slug}/drop/${encodeURIComponent(l)}/undo`, { method: 'POST' }); renderStudy();
-    } }, '撤销')))));
-  if (d.learning.length) {
-    main.append(el('h2', {}, `正在学的词（本文里又出现了，${d.learning.length}）`),
-      el('p', { class: 'hint' }, '之前加入、还在复习中的词。读完点"读完了"会记一次阅读复习。'));
-    main.append(...d.learning.map((x) => el('div', { class: 'card compact' },
-      el('div', { class: 'head' },
-        el('b', { class: 'word' }, x.text),
-        x.type === 'phrase' ? el('span', { class: 'badge' }, '短语') : null,
-        el('span', { class: `badge st-${x.state}` }, STATE_ZH[x.state]),
-        el('button', { onclick: () => speak(x.text) }, '🔊')),
-      el('div', { class: 'meaning' }, x.meaning || '（暂无讲解）'),
-      x.example ? exampleNode(x.example, x.marks) : null,
-      showNote && x.note ? el('div', { class: 'note' }, x.note) : null)));
-  }
-  if (d.phrases.length) main.append(el('h2', {}, `短语（${d.phrases.length}）`), ...d.phrases.map((p) => candCard('phrase', p, p.text, showNote)));
-  if (d.senses.length) main.append(el('h2', {}, `熟词僻义（${d.senses.length}）`), ...d.senses.map((s) => candCard('sense', s, s.word, showNote)));
-  main.append(moreNode());
-  main.append(el('p', {}, el('button', { class: 'primary', onclick: () => document.querySelector('[data-tab=read]').click() }, '去读原文 →')));
+    } }, `生词全部今天复习（${fresh.length}）`)) : null,
+    ...d.words.map((w) => studyCard({ ...w, zh: w.example_zh }, showNote, entryActions(w))),
+    d.dropped.length ? el('p', { class: 'hint' }, '已排除（名称、代码等，不进复习，也不算会了）：',
+      ...d.dropped.map((l) => el('span', { class: 'chip' }, l, ' ',
+        undoBtn(() => api(`/api/articles/${slug}/drop/${encodeURIComponent(l)}/undo`, { method: 'POST' }))))) : null,
+  ];
+}
+
+function phrasesSection(d, showNote) {
+  const card = (c, text, badge) => studyCard({ ...c, text, badge, zh: c.sentence_zh }, showNote, entryActions(c));
+  return [
+    ...(d.phrases.length ? [el('h2', {}, `短语（${d.phrases.length}）`),
+      ...d.phrases.map((p) => card(p, p.text, PHRASE_KIND_ZH[p.kind] || p.kind))] : []),
+    ...(d.senses.length ? [el('h2', {}, `熟词僻义（${d.senses.length}）`), ...d.senses.map((s) => card(s, s.word))] : []),
+    moreNode(),
+  ];
+}
+
+function learningSection(d, showNote) {
+  return [
+    el('p', { class: 'hint' }, '之前加入、还在复习中的词，本文里又出现了。读完点"读完了"会记一次阅读复习。'),
+    ...d.learning.map((x) => studyCard({ ...x, badge: x.type === 'phrase' ? '短语' : null }, showNote,
+      [el('span', { class: `badge st-${x.state}` }, STATE_ZH[x.state])])),
+  ];
+}
+
+function studyCard(c, showNote, actions) {
+  const key = c.id ?? `${c.type}:${c.text}`;
+  const toggle = el('button', { class: 'toggle', title: '展开 / 收起' });
+  const details = el('div', { class: 'details' },
+    c.badge ? el('div', {}, el('span', { class: 'badge' }, c.badge)) : null,
+    c.example ? exampleNode(c.example, c.marks) : null,
+    c.zh ? el('div', { class: 'ex-zh' }, c.zh) : null,
+    showNote && c.note ? el('div', { class: 'note' }, c.note) : null,
+    c.dict ? el('div', { class: 'dict' }, '词典：' + c.dict) : null,
+    c.state === 'new' && actions.today ? el('div', { class: 'actions' }, actions.today) : null);
+  const card = el('div', { class: 'card study-card' },
+    el('div', { class: 'head', onclick: (e) => {
+      if (e.target.closest('button:not(.toggle)')) return;
+      if (!flipped.delete(key)) flipped.add(key);
+      show();
+    } },
+      toggle, el('b', { class: 'word' }, c.text),
+      c.phonetic ? el('span', { class: 'phon' }, `/${c.phonetic}/`) : null,
+      el('button', { onclick: () => speak(c.text) }, '🔊'),
+      el('div', { class: 'meaning' }, c.meaning || '（暂无讲解）'),
+      el('div', { class: 'quick' }, ...(actions.quick || actions))),
+    details);
+  const show = () => {
+    const open = flipped.has(key) !== expandAll();
+    card.classList.toggle('open', open);
+    details.hidden = !open;
+    toggle.textContent = open ? '▾' : '▸';
+    toggle.setAttribute('aria-expanded', open);
+  };
+  show();
+  return card;
 }
 
 function exampleNode(text, marks) {
@@ -192,35 +257,24 @@ function undoBtn(fn) {
   return el('button', { class: 'link', onclick: async () => { await fn(); renderStudy(); } }, '撤销');
 }
 
-function wordCard(w, showNote) {
-  return el('div', { class: 'card' },
-    el('div', { class: 'head' },
-      el('b', { class: 'word' }, w.text),
-      w.phonetic ? el('span', { class: 'phon' }, `/${w.phonetic}/`) : null,
-      el('button', { onclick: () => speak(w.text) }, '🔊'),
-      w.state === 'learning' ? el('span', { class: 'badge st-learning' }, '✓ 已进入复习') : null),
-    el('div', { class: 'meaning' }, w.meaning || '（暂无讲解）'),
-    w.example ? exampleNode(w.example, w.marks) : null,
-    w.example_zh ? el('div', { class: 'ex-zh' }, w.example_zh) : null,
-    showNote && w.note ? el('div', { class: 'note' }, w.note) : null,
-    w.dict ? el('div', { class: 'dict' }, '词典：' + w.dict) : null,
-    entryActions(w));
-}
-
+// quick: shown on the closed card; today: only on the open one.
 function entryActions(w) {
   const set = (path, body) => async () => {
     await api(`/api/entries/${w.id}/${path}`, { method: 'POST', body }); renderStudy();
   };
-  if (w.state === 'new') return el('div', { class: 'actions' },
-    el('button', { class: 'primary', onclick: set('study') }, '今天就复习'),
-    el('button', { title: '记为"会了"，不进复习', onclick: set('state', { state: 'known' }) }, '我会了'),
-    el('button', { title: '不值得学，或是名称、代码：不复习，以后也不再标注；不算会了',
-      onclick: set('state', { state: 'ignored' }) }, '不学'));
-  if (w.state === 'learning') return el('div', { class: 'actions' },
-    undoBtn(() => api(`/api/entries/${w.id}/unstudy`, { method: 'POST' })));
-  return el('div', { class: 'actions' },
+  if (w.state === 'new') return {
+    quick: [
+      el('button', { title: '记为"会了"，不进复习', onclick: set('state', { state: 'known' }) }, '我会了'),
+      el('button', { title: '不值得学，或是名称、代码：不复习，以后也不再标注；不算会了',
+        onclick: set('state', { state: 'ignored' }) }, '不学')],
+    today: el('button', { class: 'primary', onclick: set('study') }, '今天就复习'),
+  };
+  if (w.state === 'learning') return { quick: [
+    el('span', { class: 'badge st-learning' }, '✓ 已进入复习'),
+    undoBtn(() => api(`/api/entries/${w.id}/unstudy`, { method: 'POST' }))] };
+  return { quick: [
     el('span', { class: 'badge' }, w.state === 'known' ? '已标为会了' : '不学'),
-    undoBtn(() => api(`/api/entries/${w.id}/state`, { method: 'POST', body: { state: 'new' } })));
+    undoBtn(() => api(`/api/entries/${w.id}/state`, { method: 'POST', body: { state: 'new' } }))] };
 }
 
 // Calls the AI once per click.
@@ -241,24 +295,18 @@ function moreNode() {
   return el('p', {}, btn, hint);
 }
 
-function candCard(kind, c, title, showNote) {
-  return el('div', { class: 'card' },
-    el('div', { class: 'head' },
-      el('b', { class: 'word' }, title),
-      kind === 'phrase' ? el('span', { class: 'badge' }, PHRASE_KIND_ZH[c.kind] || c.kind) : null,
-      el('button', { onclick: () => speak(title) }, '🔊'),
-      c.state === 'learning' ? el('span', { class: 'badge st-learning' }, '✓ 已进入复习') : null),
-    el('div', { class: 'meaning' }, c.meaning),
-    c.example ? exampleNode(c.example, c.marks) : null,
-    c.sentence_zh ? el('div', { class: 'ex-zh' }, c.sentence_zh) : null,
-    showNote && c.note ? el('div', { class: 'note' }, c.note) : null,
-    entryActions(c));
-}
-
 // ---------- read ----------
+let readData = null;
+const shownTr = new Set(); // sentence ids whose translation is open
+const waitingTr = new Map(); // sentence id -> { error } (empty while the AI is working)
+const phraseCards = []; // phrases added on this visit: { n, body, entry | error } (neither while the AI is working)
+const finishBox = el('div', {}); // the result of "读完了"; stays when the page is drawn again
+
 async function renderRead() {
   mode = 'read';
   const d = await api(`/api/articles/${slug}/read`);
+  if (mode !== 'read') return;
+  readData = d;
   const y = window.scrollY;
   main.innerHTML = '';
   const group = (list) => list.reduce((m, x) => ((m[x.para] ||= []).push(x), m), {});
@@ -269,9 +317,11 @@ async function renderRead() {
     const node = el(p.kind === 'heading' ? 'h2' : 'p', { class: `para ${p.kind}${refs ? ' refs' : ''}`, 'data-para': p.id });
     renderTokens(node, p, refs ? [] : (d.tokens[p.id] || []), d.states, phraseAt[p.id] || [], senseAt[p.id] || []);
     if (p.page) node.append(el('button', { class: 'page-btn', onclick: () => showImage(`pages/page-${p.page}.png`) }, '原页'));
-    main.append(node);
+    main.append(node, el('div', { 'data-tr': p.id }));
   }
-  main.append(el('p', {}, el('button', { class: 'primary', onclick: finish }, '读完了')));
+  drawTranslations();
+  main.append(el('p', {}, el('button', { class: 'primary', onclick: finish }, '读完了'),
+    el('span', { class: 'hint' }, ' 记一次阅读复习；你加入的词如果还没有讲解，会让 AI 一起补上')), finishBox);
   window.scrollTo(0, y);
 }
 
@@ -287,7 +337,7 @@ function renderTokens(node, p, toks, states, phrases, senses) {
     if (st && ['new', 'learning'].includes(st.state)) cls.push('st-' + st.state);
     if (ph.length) cls.push('in-phrase');
     if (se) cls.push('sense');
-    const span = el('span', { class: cls.join(' '), 'data-s': t.s, 'data-e': t.e }, text.slice(t.s, t.e));
+    const span = el('span', { class: cls.join(' '), 'data-s': t.s, 'data-e': t.e, 'data-n': t.n }, text.slice(t.s, t.e));
     span.onclick = (ev) => openPopup(ev, t, st, ph, se);
     node.append(span);
     pos = t.e;
@@ -295,18 +345,183 @@ function renderTokens(node, p, toks, states, phrases, senses) {
   if (pos < text.length) node.append(text.slice(pos));
 }
 
-async function openPopup(ev, t, st, phrases, sense) {
+// The cards stand under the paragraph of their sentence.
+function drawTranslations() {
+  if (mode !== 'read') return;
+  main.querySelectorAll('[data-tr]').forEach((box) => {
+    const sids = [...new Set((readData.tokens[box.dataset.tr] || []).map((t) => t.n))];
+    const open = (n) => waitingTr.has(n) || (shownTr.has(n) && readData.translations[n]);
+    box.replaceChildren(...phraseCards.filter((c) => sids.includes(c.n)).map(phraseCard), ...sids.filter(open).map(translationCard));
+  });
+}
+
+function translationCard(n) {
+  const close = el('button', { class: 'link', onclick: () => {
+    shownTr.delete(n); waitingTr.delete(n); drawTranslations();
+  } }, '收起');
+  const wait = waitingTr.get(n);
+  const t = readData.translations[n];
+  const progress = !wait ? [] : wait.error
+    ? [el('p', {}, `没有完成：${wait.error}`), el('button', { onclick: () => translate(n, true) }, '重试')]
+    : [el('p', { class: 'hint' }, t ? 'AI 正在细讲这句…' : 'AI 正在翻译这句…')];
+  if (!t) return el('div', { class: 'card translation' }, ...progress, wait.error ? close : null);
+  const learn = (i) => async (ev) => {
+    ev.target.disabled = true;
+    try {
+      await api(`/api/articles/${slug}/translate/learn`, { method: 'POST', body: { sentence: n, point: i } });
+    } catch (e) { ev.target.disabled = false; return; }
+    renderRead();
+  };
+  return el('div', { class: 'card translation' },
+    el('div', { class: 'head' }, el('div', { class: 'meaning' }, t.zh), wait && !wait.error ? null : close),
+    t.structure ? el('div', { class: 'hint' }, `句子结构：${t.structure}`) : null,
+    // before the AI was asked: only what the user still learns; the index is the server's
+    t.points.map((p, i) => !t.detailed && !['new', 'learning'].includes(p.state) ? null : el('div', { class: 'point' },
+      el('div', {}, el('b', {}, p.text), ` ${p.meaning}`, p.note ? el('div', { class: 'note' }, p.note) : null),
+      p.state === 'learning' ? el('span', { class: 'badge st-learning' }, '✓ 正在学')
+        : el('button', { title: p.state ? `词库里已有（${STATE_ZH[p.state]}），不会重复添加` : null, onclick: learn(i) }, '加入学习'))),
+    ...(wait ? progress : t.detailed ? [] : [el('div', { class: 'actions' }, el('button', { class: 'link',
+      title: '句子结构和其他难点；会用掉一点订阅额度', onclick: () => translate(n, true) }, '还是不懂？让 AI 细讲这句'))]));
+}
+
+// An explained entry, as on the study page but always open.
+function entryCard(c, badge, ...right) {
+  return el('div', { class: 'card translation' },
+    el('div', { class: 'head' }, el('b', { class: 'word' }, c.text),
+      c.phonetic ? el('span', { class: 'phon' }, `/${c.phonetic}/`) : null,
+      el('button', { onclick: () => speak(c.text) }, '🔊'),
+      badge ? el('span', { class: 'badge' }, badge) : null, el('span', { class: 'space' }), ...right),
+    el('div', { class: 'meaning' }, c.meaning || '（暂无讲解）'),
+    c.note ? el('div', { class: 'note' }, c.note) : null,
+    c.example ? el('div', { class: 'ex' }, c.example) : null,
+    c.zh ? el('div', { class: 'ex-zh' }, c.zh) : null);
+}
+
+function phraseCard(c) {
+  const remove = () => { phraseCards.splice(phraseCards.indexOf(c), 1); drawTranslations(); };
+  const close = el('button', { class: 'link', onclick: remove }, '收起');
+  if (c.error) return el('div', { class: 'card translation' }, el('p', {}, `短语没有加入：${c.error}`),
+    el('div', { class: 'actions' }, el('button', { onclick: () => explainPhrase(c) }, '重试'),
+      el('button', { title: '不用 AI；讲解在点"读完了"时再补', onclick: async () => {
+        await api(`/api/articles/${slug}/phrases`, { method: 'POST', body: c.body });
+        remove();
+        renderRead();
+      } }, '就按选中的词加入'), close));
+  if (!c.entry) return el('div', { class: 'card translation' },
+    el('p', { class: 'hint' }, 'AI 正在确认完整的短语并生成讲解…'));
+  const { created, kind } = c.entry;
+  return entryCard(c.entry, PHRASE_KIND_ZH[kind],
+    el('span', { class: 'badge st-learning' }, created ? '✓ 已加入学习' : '✓ 词库里已有，正在学'),
+    created ? el('button', { class: 'link', title: '从词库里删掉这个短语', onclick: async () => {
+      await api(`/api/entries/${c.entry.id}`, { method: 'DELETE' });
+      remove();
+      renderRead();
+    } }, '撤销') : null, close);
+}
+
+async function explainPhrase(c) {
+  delete c.error;
+  if (!phraseCards.includes(c)) phraseCards.push(c);
+  drawTranslations();
+  try {
+    c.entry = await api(`/api/articles/${slug}/phrases/explained`, { method: 'POST', body: c.body, quiet: true });
+  } catch (e) {
+    c.error = e.message;
+    return drawTranslations();
+  }
+  if (mode === 'read') renderRead();
+}
+
+// The AI is called for a sentence without a translation, or with `detail`.
+async function translate(n, detail = false) {
+  if (waitingTr.has(n) && !waitingTr.get(n).error) return;
+  const have = readData.translations[n];
+  if (!have || (detail && !have.detailed)) {
+    waitingTr.set(n, {});
+    drawTranslations();
+    try {
+      await api(`/api/articles/${slug}/translate`, { method: 'POST', body: { sentence: n }, quiet: true });
+    } catch (e) {
+      waitingTr.set(n, { error: e.message });
+      return drawTranslations();
+    }
+    waitingTr.delete(n);
+    shownTr.add(n);
+    if (mode !== 'read') return;
+    await renderRead();
+  } else {
+    shownTr.add(n);
+    drawTranslations();
+  }
+  const t = readData.translations[n];
+  if (t) recordClicks(t.points.filter((p) => p.state === 'learning'));
+}
+
+function translateBtn(t) {
+  const have = readData.translations[t.n];
+  return el('button', { class: 'link', title: have ? null : '让 AI 翻译整句，会用掉一点订阅额度', onclick: () => {
+    popup.hidden = true;
+    translate(t.n);
+  } }, have ? '看这句的译文' : '翻译这句');
+}
+
+// Both last beyond this article, so the labels say what happens, not "understood".
+const STOP_ACTIONS = [['known', '已掌握，不再复习', '记为"会了"：以后不复习，也不再标注'],
+  ['ignored', '不学', '不值得学，或是名称、代码：不复习，以后也不再标注；不算会了']];
+
+// A marked phrase or sense is explained itself; its single word is one more click away.
+function openPopup(ev, t, st, phrases, sense) {
   ev.stopPropagation();
   if (!getSelection().isCollapsed) return;
+  const at = { top: ev.pageY + 14, left: Math.max(8, Math.min(ev.pageX - 20, window.innerWidth - 360)) };
+  if (phrases.length || sense) showMarked(at, t, st, phrases, sense);
+  else showWord(at, t, st);
+}
+
+function placePopup(at, ...nodes) {
+  popup.replaceChildren(...nodes.filter(Boolean));
+  popup.style.top = at.top + 'px';
+  popup.style.left = at.left + 'px';
+  popup.hidden = false;
+}
+
+function recordClicks(entries) {
+  const ids = entries.map((x) => x.id);
+  if (ids.length) api(`/api/articles/${slug}/clicked`, { method: 'POST', body: { entry_ids: ids }, quiet: true }).catch(() => {});
+}
+
+function showMarked(at, t, st, phrases, sense) {
+  const card = (x, text, label) => el('div', { class: 'marked' },
+    el('div', { class: 'head' },
+      el('b', { class: 'word' }, text),
+      el('button', { onclick: () => speak(text) }, '🔊'),
+      el('span', { class: `badge st-${x.state}` }, label)),
+    el('div', { class: 'meaning' }, x.meaning || '（待讲解）'),
+    el('div', { class: 'actions' }, ...STOP_ACTIONS.map(([state, name, title]) =>
+      el('button', { title, onclick: async () => {
+        await api(`/api/entries/${x.id}/state`, { method: 'POST', body: { state } });
+        popup.hidden = true;
+        renderRead();
+      } }, name))));
+  placePopup(at,
+    ...phrases.map((p) => card(p, p.text, '短语')),
+    sense ? card(sense, t.l, '熟词僻义') : null,
+    el('div', { class: 'actions' }, el('button', { class: 'link', onclick: (ev) => {
+      ev.stopPropagation();
+      showWord(at, t, st);
+    } }, `查看单词 ${t.l}`), translateBtn(t)));
+  recordClicks([...phrases.filter((p) => p.state === 'learning'), ...(sense ? [sense] : [])]);
+}
+
+async function showWord(at, t, st) {
   const info = await api(`/api/dict/${encodeURIComponent(t.l)}`);
   const e = info.entry;
-  popup.innerHTML = '';
   const act = (action) => async () => {
     await api(`/api/articles/${slug}/mark`, { method: 'POST', body: { lemma: t.l, sentence: t.n, action } });
     popup.hidden = true;
     renderRead();
   };
-  popup.append(...[
+  placePopup(at,
     el('div', { class: 'head' },
       el('b', { class: 'word' }, t.l),
       info.dict && info.dict.phonetic ? el('span', { class: 'phon' }, `/${info.dict.phonetic}/`) : null,
@@ -315,26 +530,12 @@ async function openPopup(ev, t, st, phrases, sense) {
     e && e.meaning ? el('div', { class: 'meaning' }, e.meaning) : null,
     info.dict ? el('div', { class: 'dict' }, info.dict.translation) : null,
     ...info.senses.map((s) => el('div', { class: 'note' }, `义项：${s.meaning || '（待讲解）'}`)),
-    ...phrases.map((p) => el('div', { class: 'note' }, `短语 ${p.text}：${p.meaning || '（待讲解）'} `,
-      ...[['known', '我会了'], ['ignored', '不学']].map(([state, label]) =>
-        el('button', { class: 'link', onclick: async () => {
-          await api(`/api/entries/${p.id}/state`, { method: 'POST', body: { state } });
-          popup.hidden = true;
-          renderRead();
-        } }, label)))),
     el('div', { class: 'actions' },
-      el('button', { onclick: act('unknown') }, '不会'),
-      el('button', { onclick: act('known') }, '会了'),
-      el('button', { onclick: act('ignored') }, '不学'),
-      el('button', { onclick: act('sense') }, '这个意思我不懂')),
-  ].filter(Boolean));
-  popup.style.top = ev.pageY + 14 + 'px';
-  popup.style.left = Math.max(8, Math.min(ev.pageX - 20, window.innerWidth - 360)) + 'px';
-  popup.hidden = false;
-  const ids = [st && st.state === 'learning' ? st.id : null,
-    ...phrases.filter((p) => p.state === 'learning').map((p) => p.id),
-    sense ? sense.id : null].filter(Boolean);
-  if (ids.length) api(`/api/articles/${slug}/clicked`, { method: 'POST', body: { entry_ids: ids }, quiet: true }).catch(() => {});
+      ...(e && ['new', 'learning'].includes(e.state)
+        ? STOP_ACTIONS.map(([state, name, title]) => el('button', { title, onclick: act(state) }, name))
+        : [el('button', { onclick: act('unknown') }, '不认识，加入复习')]),
+      translateBtn(t)));
+  recordClicks(st && st.state === 'learning' ? [st] : []);
 }
 
 document.addEventListener('click', (ev) => { if (!popup.contains(ev.target)) popup.hidden = true; });
@@ -354,12 +555,11 @@ document.addEventListener('mouseup', (ev) => {
   phraseBtn.style.top = ev.pageY + 10 + 'px';
   phraseBtn.style.left = ev.pageX + 'px';
   phraseBtn.hidden = false;
-  phraseBtn.onclick = async () => {
-    await api(`/api/articles/${slug}/phrases`, { method: 'POST', body: {
-      para: Number(para.dataset.para), start: Number(toks[0].dataset.s), end: Number(toks[toks.length - 1].dataset.e) } });
+  phraseBtn.onclick = () => {
     phraseBtn.hidden = true;
     sel.removeAllRanges();
-    renderRead();
+    explainPhrase({ n: Number(toks[0].dataset.n), body: {
+      para: Number(para.dataset.para), start: Number(toks[0].dataset.s), end: Number(toks[toks.length - 1].dataset.e) } });
   };
 });
 
@@ -370,9 +570,29 @@ function showImage(path) {
   modal.onclick = () => { modal.hidden = true; };
 }
 
-async function finish() {
-  const r = await api(`/api/articles/${slug}/done`, { method: 'POST' });
-  alert(`已记录 ${r.reviewed} 个词条的阅读复习。读完的文章可以回首页删除。`);
+async function finish(ev) {
+  const btn = ev.target;
+  btn.disabled = true;
+  try {
+    const r = await api(`/api/articles/${slug}/done`, { method: 'POST' });
+    const done = el('p', {}, `已记录 ${r.reviewed} 个词条的阅读复习。读完的文章可以回首页删除。`);
+    finishBox.replaceChildren(done);
+    if (r.to_explain) await explainAdded(done, r.to_explain);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function explainAdded(done, count) {
+  finishBox.replaceChildren(done, el('p', { class: 'hint' }, `AI 正在整理 ${count} 个词条的释义和例句翻译…`));
+  try {
+    const cards = await api(`/api/articles/${slug}/explain`, { method: 'POST', quiet: true });
+    finishBox.replaceChildren(done, el('h2', {}, `整理好的词条（${cards.length}）`),
+      ...cards.map((c) => entryCard(c, TYPE_ZH[c.type])));
+  } catch (e) {
+    finishBox.replaceChildren(done, el('p', {}, `没有整理完：${e.message}`),
+      el('button', { onclick: () => explainAdded(done, count) }, '重试'));
+  }
 }
 
 load();
