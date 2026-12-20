@@ -78,6 +78,8 @@ Entry types are `word` / `phrase` / `sense`. States:
 
 **Daily reviews** (`review.due_entries`): due entries first, then `new` ones, the most recently met first. At most `DAILY_REVIEW_LIMIT` reviews and `DAILY_NEW_LIMIT` new entries a day, words mixed with phrases and senses by `NEW_SHARES`. `extra` ("我还要学") goes past both limits.
 
+**Reviewed today** (`review.rated_today`, the folded list on the review page): only `review_log` rows of kind `review`. The other kinds are `new` (counts the daily new limit), `study` (`start_learning`), `read` (marked unknown while reading) and `encounter` (done reading).
+
 **Into `learning`**: the first rating of a `new` entry, or `review.start_learning`, which skips the queue: the entry is due at once and has no FSRS card until its first review. `vocab.set_state` refuses `learning`.
 
 **Manual adding** (`manual.py`, vocab page): look up a word/phrase (lemmatized), show the existing entry with editable sentences and phrases, or add it as `learning` with a `manual` judgment. Sentences go to `occurrences` with source `手动添加`; re-adding an entry resets its `created_at` to today. A meaning left empty is filled by the next prep through `missing_meanings`. The vocab list is grouped by local day of `created_at`.

@@ -120,6 +120,15 @@ def due_entries(conn, limit=DAILY_REVIEW_LIMIT, now=None, new_limit=DAILY_NEW_LI
     return out + _new_entries(conn, n_new)
 
 
+def rated_today(conn, now=None) -> list[dict]:
+    """Entries the user rated today, one row each with the last rating; the weakest first, then the latest.
+    Only kind 'review': clicks while studying or reading and automatic encounters are not recall."""
+    return [dict(r) for r in conn.execute(
+        "SELECT e.*, l.rating FROM review_log l JOIN entries e ON e.id=l.entry_id WHERE l.id IN "
+        "(SELECT MAX(id) FROM review_log WHERE kind='review' AND reviewed_at >= ? GROUP BY entry_id)"
+        " ORDER BY l.rating, l.id DESC", (now_iso(day_start(_now(now))),))]
+
+
 def ready_count(conn, now=None) -> int:
     """Everything that could be reviewed now, without the daily limits."""
     return conn.execute("SELECT COUNT(*) FROM entries WHERE (state='new' AND meaning != '')"

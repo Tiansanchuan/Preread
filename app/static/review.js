@@ -3,8 +3,25 @@ let queue = [], waiting = 0, cur = null, revealed = false, busy = false;
 const box = document.getElementById('main');
 
 const EXTRA = 10;
+const RATING_ZH = { 1: '忘了', 2: '模糊', 3: '记得' };
+
+// What is left of "我还要学" today, kept in the browser so that a refresh goes on with it.
+const EXTRA_KEY = 'review-extra';
+const today = () => new Date().toDateString();
+let inExtra = false;
+
+function savedExtra() {
+  const s = JSON.parse(localStorage.getItem(EXTRA_KEY) || 'null');
+  return s && s.day === today() ? s.left : 0;
+}
+
+function saveExtra(left) {
+  if (left) localStorage.setItem(EXTRA_KEY, JSON.stringify({ day: today(), left }));
+  else localStorage.removeItem(EXTRA_KEY);
+}
 
 async function load(extra = 0) {
+  inExtra = extra > 0;
   const d = await api(`/api/review/due?extra=${extra}`);
   queue = d.cards;
   waiting = d.waiting;
@@ -17,6 +34,7 @@ function next() {
   box.innerHTML = '';
   revealed = false;
   cur = queue.shift();
+  if (inExtra) saveExtra(cur ? queue.length + 1 : 0);
   if (!cur) {
     box.append(el('p', {}, `今天的复习完成了 🎉${waitingText()}`));
     if (waiting) box.append(el('button', { class: 'primary', onclick: () => load(EXTRA) },
@@ -52,9 +70,26 @@ function reveal(card, show) {
     cur.note ? el('div', { class: 'note' }, cur.note) : null,
     cur.dict ? el('div', { class: 'dict' }, '词典：' + cur.dict) : null,
     el('div', { class: 'actions' },
-      ...[[1, '忘了'], [2, '模糊'], [3, '记得']].map(([r, label]) =>
-        el('button', { class: r === 3 ? 'primary' : null, onclick: () => rate(r) }, `${r} ${label}`))),
+      ...[1, 2, 3].map((r) =>
+        el('button', { class: r === 3 ? 'primary' : null, onclick: () => rate(r) }, `${r} ${RATING_ZH[r]}`))),
   ].filter(Boolean));
+}
+
+const nextReview = (e) => (e.state === 'learning'
+  ? '下次 ' + new Date(e.due).toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' })
+  : STATE_ZH[e.state]);
+
+async function showDone() {
+  const list = await api('/api/review/today', { quiet: true });
+  const done = document.getElementById('done');
+  done.hidden = !list.length;
+  done.querySelector('summary').textContent = `今天复习过 ${list.length} 个`;
+  done.querySelector('tbody').replaceChildren(...list.map((e) => el('tr', {},
+    el('td', {}, el('b', {}, e.display), ' ', el('button', { class: 'link', onclick: () => speak(e.display) }, '🔊'),
+      e.type !== 'word' ? el('span', { class: 'badge' }, TYPE_ZH[e.type]) : null),
+    el('td', {}, e.meaning),
+    el('td', { class: 'nowrap' }, RATING_ZH[e.rating]),
+    el('td', { class: 'nowrap meta' }, nextReview(e)))));
 }
 
 async function remove(state) {
@@ -76,6 +111,7 @@ async function rate(r) {
   busy = true;
   try {
     await api(`/api/review/${cur.id}`, { method: 'POST', body: { rating: r } });
+    showDone().catch(console.error);
   } catch (e) {
     console.error(e);
   } finally {
@@ -90,4 +126,5 @@ document.addEventListener('keydown', (e) => {
   if (['1', '2', '3'].includes(e.key)) rate(Number(e.key));
 });
 
-load();
+load(savedExtra());
+showDone().catch(console.error);

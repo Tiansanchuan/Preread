@@ -386,6 +386,12 @@ def create_app(settings: Settings | None = None, ask=None, mcp_url=None) -> Fast
             cards = workflow.review_cards(conn, dictionary, extra=extra)
             return {"cards": cards, "waiting": review.ready_count(conn) - len(cards)}
 
+    @app.get("/api/review/today")
+    def rated_today():
+        with db() as conn:
+            return [{"id": e["id"], "type": e["type"], "display": vocab.display_text(conn, e), "meaning": e["meaning"],
+                     "rating": e["rating"], "state": e["state"], "due": e["due"]} for e in review.rated_today(conn)]
+
     @app.post("/api/review/{entry_id}")
     def rate(entry_id: int, body: RateIn):
         if body.rating not in (review.AGAIN, review.HARD, review.GOOD):

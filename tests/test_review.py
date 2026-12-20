@@ -30,6 +30,22 @@ def test_start_learning_is_due_the_same_day(conn):
     assert _due(conn, b) - T0 == timedelta(days=1)
 
 
+def test_rated_today_lists_only_real_reviews(conn):
+    ids = {w: vocab.create_entry(conn, "word", w, "new") for w in
+           ("good", "again", "twice", "studied", "read", "met", "yesterday")}
+    review.rate(conn, ids["yesterday"], review.GOOD, now=T0 - timedelta(days=1))
+    for w in ("studied", "read", "met", "twice"):
+        review.start_learning(conn, ids[w], now=T0)
+    review.rate(conn, ids["read"], review.AGAIN, kind="read", now=T0)
+    review.rate(conn, ids["met"], review.GOOD, kind="encounter", now=T0)
+    review.rate(conn, ids["twice"], review.AGAIN, now=T0)
+    review.rate(conn, ids["again"], review.AGAIN, now=T0)
+    review.rate(conn, ids["good"], review.GOOD, now=T0)
+    review.rate(conn, ids["twice"], review.HARD, now=T0)
+    assert [(e["text"], e["rating"]) for e in review.rated_today(conn, now=T0)] == [
+        ("again", 1), ("twice", 2), ("good", 3)]
+
+
 def test_relearning_a_graduated_word_starts_over(conn):
     a = vocab.create_entry(conn, "word", "alpha", "new")
     review.start_learning(conn, a, now=T0)
