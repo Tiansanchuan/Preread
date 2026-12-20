@@ -47,19 +47,13 @@ def test_selection_to_study(store, conn, tmp_path):
 
     view = workflow.study_view(store, conn, slug, Dictionary(tmp_path / "none.db"))
     assert {w["text"] for w in view["words"]} == {"mitigate", "novel"}
-    assert view["phrases"][0]["status"] is None
-    pid = workflow.decide_candidate(store, conn, slug, "phrase", 0, True)
-    assert vocab.get_entry(conn, pid)["state"] == "learning"
-    view = workflow.study_view(store, conn, slug, Dictionary(tmp_path / "none.db"))
-    assert view["phrases"][0]["status"] == "added"
+    assert view["phrases"][0]["state"] == "new"
+    assert vocab.get_entry(conn, view["phrases"][0]["id"])["text"] == "take into account"
 
 
-def test_meanings_and_status(store, conn, tmp_path):
+def test_apply_meanings(store, conn, tmp_path):
     slug = make(store, conn, tmp_path)
     workflow.submit_selection(store, conn, slug, ["mitigate"], [])
-    st = workflow.status(store, conn)
-    art = st["articles"][0]
-    assert art["todo"] == "prep" and art["input"].endswith("prep_input.md")
     m = vocab.find(conn, "word", "mitigate")
     n, warns = workflow.apply_meanings(conn, [{"id": m["id"], "meaning": "缓解", "note": ""}, {"id": 9999, "meaning": "x"}])
     assert n == 1 and warns
@@ -107,9 +101,8 @@ def test_read_marks_write_judgments(store, conn, tmp_path):
     assert judgments.all(conn) == {"risk": 0, "approach": 1}
 
 
-def test_status_does_not_repeat_words_awaiting_prep(store, conn, tmp_path):
+def test_missing_meanings_leaves_out_words_awaiting_prep(store, conn, tmp_path):
     slug = make(store, conn, tmp_path)
     workflow.submit_selection(store, conn, slug, ["mitigate"], [])
     other = vocab.create_entry(conn, "word", "stray", "new")
-    st = workflow.status(store, conn)
-    assert [m["id"] for m in st["missing_meanings"]] == [other]
+    assert [m["id"] for m in workflow.missing_meanings(store, conn)] == [other]

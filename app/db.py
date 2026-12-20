@@ -64,6 +64,10 @@ def _migrate(conn) -> None:
             conn.execute("ALTER TABLE occurrences ADD COLUMN translation TEXT NOT NULL DEFAULT ''")
     if conn.execute("PRAGMA user_version").fetchone()[0] < 1:
         _backfill_judgments(conn)
+    if conn.execute("PRAGMA user_version").fetchone()[0] < 2:
+        with conn:  # 'noted' (not reviewed but still annotated) was merged into 'ignored'
+            conn.execute("UPDATE entries SET state='ignored' WHERE state='noted'")
+            conn.execute("PRAGMA user_version=2")
 
 
 def _backfill_judgments(conn) -> None:

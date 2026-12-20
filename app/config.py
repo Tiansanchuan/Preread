@@ -4,7 +4,9 @@ from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
-DAILY_REVIEW_LIMIT = 50
+DAILY_REVIEW_LIMIT = 50  # all reviews, new words included
+DAILY_NEW_LIMIT = 20     # new entries that join the reviews by themselves
+NEW_SHARES = {"phrase": 0.2, "sense": 0.1}  # of those, the part for each type; the rest is words
 GRADUATE_DAYS = 30
 SKIP_P = 0.9   # p(known) at or above this: candidate hidden, assumed known
 PICK_P = 0.5   # p(known) below this: candidate pre-checked as unknown

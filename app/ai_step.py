@@ -1,4 +1,4 @@
-"""The AI step of one article, started by the user from its page: what /prep does, in one blocking call.
+"""The AI step of one article, started by the user from its page: one blocking call.
 
 Nothing here runs on its own: no schedule, no automatic retry.
 """
@@ -49,7 +49,7 @@ class AIStep:
         else:
             result = ai.prep(self.ask, workflow.write_prep_input(self.store, slug).read_text(encoding="utf-8"))
         with self.store.lock, self._db() as conn:
-            # The call takes a while: the article may be gone, or done through /prep.
+            # The call takes a while: the article may be gone by now.
             if not self.store.exists(slug) or self.store.meta(slug)["stage"] != stage:
                 return []
             folder = self.store.path(slug)
@@ -67,7 +67,7 @@ class AIStep:
 
     def _missing(self) -> list[dict]:
         with self._db() as conn:
-            return workflow.status(self.store, conn)["missing_meanings"]
+            return workflow.missing_meanings(self.store, conn)
 
     def _fill_meanings(self) -> None:
         """Entries without a meaning, e.g. added by hand; no call when there are none."""

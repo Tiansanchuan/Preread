@@ -113,3 +113,83 @@ def test_daily_cap_resets_at_local_midnight(conn):
     review.rate(conn, ids[0], review.AGAIN, now=midnight - timedelta(minutes=1))
     assert review.due_entries(conn, limit=1, now=midnight - timedelta(seconds=30)) == []
     assert [e["id"] for e in review.due_entries(conn, limit=1, now=midnight)] == [ids[1]]
+
+
+def _new(conn, word, seen, meaning="m"):
+    i = vocab.create_entry(conn, "word", word, "new", meaning=meaning)
+    conn.execute("UPDATE entries SET created_at=? WHERE id=?", (now_iso(seen), i))
+    conn.commit()
+    return i
+
+
+def test_new_words_join_after_due_ones_newest_first(conn):
+    old, recent = _new(conn, "old", T0 - timedelta(days=9)), _new(conn, "recent", T0)
+    _new(conn, "unexplained", T0, meaning="")
+    due = vocab.create_entry(conn, "word", "due", "new")
+    review.start_learning(conn, due, now=T0)
+    assert [e["id"] for e in review.due_entries(conn, now=T0)] == [due, recent, old]
+    assert [e["id"] for e in review.due_entries(conn, limit=2, now=T0)] == [due, recent]
+    assert review.ready_count(conn, now=T0) == 3
+    # met again in a newer article: moves to the front
+    conn.execute("INSERT INTO occurrences(entry_id,source,sentence,created_at) VALUES (?,'s','x',?)",
+                 (old, now_iso(T0 + timedelta(hours=1))))
+    assert [e["id"] for e in review.due_entries(conn, now=T0)] == [due, old, recent]
+
+
+def test_first_rating_starts_learning_and_uses_the_daily_new_limit(conn):
+    a, b, c = (_new(conn, w, T0) for w in ("a1", "a2", "a3"))
+    assert review.rate(conn, a, review.AGAIN, now=T0)["state"] == "learning"
+    assert not review.is_due(vocab.get_entry(conn, a), now=T0)  # a retry does not count twice
+    assert [e["id"] for e in review.due_entries(conn, now=T0, new_limit=2)] == [b]
+    # put in by hand: not part of the limit
+    review.start_learning(conn, c, now=T0)
+    review.rate(conn, c, review.GOOD, now=T0)
+    assert [e["id"] for e in review.due_entries(conn, now=T0, new_limit=2)] == [b]
+    assert [e["id"] for e in review.due_entries(conn, now=T0 + timedelta(days=1), new_limit=2)] == [a, b]
+
+
+def test_new_word_with_an_old_card_starts_over(conn):
+    a = _new(conn, "alpha", T0)
+    while vocab.get_entry(conn, a)["state"] != "known":
+        review.rate(conn, a, review.GOOD, now=_due(conn, a) if vocab.get_entry(conn, a)["due"] else T0)
+    vocab.set_state(conn, a, "new")
+    later = T0 + timedelta(days=200)
+    review.rate(conn, a, review.GOOD, now=later)
+    assert _due(conn, a) - later == timedelta(days=2)
+
+
+def test_noted_entries_become_ignored(tmp_path):
+    from app.db import connect
+    conn = connect(tmp_path / "v.db")
+    i = _new(conn, "alpha", T0)
+    with conn:
+        conn.execute("UPDATE entries SET state='noted'")
+        conn.execute("PRAGMA user_version=1")
+    conn.close()
+    conn = connect(tmp_path / "v.db")
+    assert vocab.get_entry(conn, i)["state"] == "ignored"
+    conn.close()
+
+
+def test_extra_ignores_the_daily_limits(conn):
+    ids = [_new(conn, f"w{i}", T0) for i in range(4)]
+    review.rate(conn, ids[0], review.GOOD, now=T0)
+    assert review.due_entries(conn, limit=1, new_limit=1, now=T0) == []
+    assert [e["id"] for e in review.due_entries(conn, limit=1, new_limit=1, now=T0, extra=2)] == ids[1:3]
+    # words that are due still come first
+    review.start_learning(conn, ids[3], now=T0)
+    assert [e["id"] for e in review.due_entries(conn, limit=1, now=T0, extra=2)] == [ids[3], ids[1]]
+
+
+def test_phrases_are_mixed_into_the_new_words(conn):
+    for i in range(20):
+        _new(conn, f"w{i}", T0)
+        vocab.create_entry(conn, "phrase", f"p {i}", "new", meaning="m")
+    types = [e["type"] for e in review.due_entries(conn, new_limit=10, now=T0)]
+    assert types.count("phrase") == 2 and types[0] == "word" and "phrase" in types[:4]
+    vocab.create_entry(conn, "sense", "w0#1", "new", parent_id=1, meaning="m")
+    types = [e["type"] for e in review.due_entries(conn, new_limit=10, now=T0)]
+    assert (types.count("word"), types.count("phrase"), types.count("sense")) == (7, 2, 1)
+    conn.execute("UPDATE entries SET state='known' WHERE type!='phrase' AND text!='w0'")
+    types = [e["type"] for e in review.due_entries(conn, new_limit=10, now=T0)]
+    assert sorted(types) == ["phrase"] * 9 + ["word"]

@@ -180,7 +180,7 @@ def test_server_calls_the_ai_only_when_asked(tmp_path):
     c.post("/api/manual", json={"text": "risk"})
     TestClient(create_app(Settings(root=tmp_path), fake))  # a restart with an article waiting
     m = c.get(f"/api/articles/{slug}").json()
-    assert fake.calls == [] and (m["stage"], m["ai_on"], m["ai_running"]) == ("needs_prep", True, False)
+    assert fake.calls == [] and (m["stage"], m["ai_running"]) == ("needs_prep", False)
 
     fake.errors = {"words": ai.AIError("boom")}
     r = c.post(f"/api/articles/{slug}/prep")
@@ -189,8 +189,7 @@ def test_server_calls_the_ai_only_when_asked(tmp_path):
     assert c.post(f"/api/articles/{slug}/prep").json()["stage"] == "study"
 
 
-def test_server_without_ai_leaves_it_to_prep(tmp_path):
+def test_server_without_ai(tmp_path):
     c = TestClient(create_app(Settings(root=tmp_path)))
     slug = selected(c)
-    assert c.get(f"/api/articles/{slug}").json()["ai_on"] is False
     assert c.post(f"/api/articles/{slug}/prep").status_code == 400

@@ -119,8 +119,12 @@ def test_submit_selection_and_import_guards(store, conn):
     (store.path(slug) / "prep.json").write_text(
         '{"words": {"cost": {"meaning": "成本"}}, "phrases": [{"text": "a b", "words": ["a", "b"], "meaning": "x"}]}',
         encoding="utf-8")
-    workflow.import_prep(store, conn, slug)  # candidates changed -> reset
-    assert store.read_json(slug, "study_state.json") == {"phrase": {}, "sense": {}}
+    workflow.import_prep(store, conn, slug)  # candidates changed -> start over
+    first = vocab.find(conn, "phrase", "a b")
+    assert store.read_json(slug, "study_state.json")["phrase"]["0"]["id"] == first["id"]
+    (store.path(slug) / "prep.json").write_text('{"words": {"cost": {"meaning": "成本"}}}', encoding="utf-8")
+    workflow.import_prep(store, conn, slug)  # the untouched entry goes with the old candidates
+    assert vocab.find(conn, "phrase", "a b") is None
 
 
 def test_mark_sense_twice_and_bad_action(store, conn):

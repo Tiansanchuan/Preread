@@ -1,4 +1,4 @@
-const STATE_ZH = { new: '新词', learning: '正在学', known: '会了', noted: '不复习', ignored: '忽略' };
+const STATE_ZH = { new: '新词', learning: '正在学', known: '会了', ignored: '不学' };
 const TYPE_ZH = { word: '单词', phrase: '短语', sense: '义项' };
 
 async function api(path, opts = {}) {

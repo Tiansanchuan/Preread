@@ -10,7 +10,7 @@ def client(tmp_path):
     return TestClient(create_app(Settings(root=tmp_path)))
 
 
-def test_full_flow(tmp_path, monkeypatch):
+def test_full_flow(tmp_path):
     c = client(tmp_path)
     assert c.get("/").status_code == 200
     r = c.post("/api/articles", files={"file": ("a.txt", b"We mitigate the novel risk. They figure it out.", "text/plain")})
@@ -27,14 +27,15 @@ def test_full_flow(tmp_path, monkeypatch):
         "words": {"mitigate": {"meaning": "缓解", "sentence": 0}},
         "phrases": [{"text": "figure out", "words": ["figure", "out"], "meaning": "弄明白", "sentence": 1}]}),
         encoding="utf-8")
-    from app import cli
-    monkeypatch.setenv("VOCAB_HOME", str(tmp_path))
-    assert cli.main(["import", slug]) == 0
+    from app import workflow
+    from app.articles import ArticleStore
+    from app.db import connect
+    workflow.import_prep(ArticleStore(tmp_path / "reading"), connect(tmp_path / "data" / "vocab.db"), slug)
 
     study = c.get(f"/api/articles/{slug}/study").json()
     wid = study["words"][0]["id"]
     assert c.post(f"/api/entries/{wid}/study").json()["state"] == "learning"
-    assert c.post(f"/api/articles/{slug}/candidates/phrase/0", json={"add": True}).status_code == 200
+    assert study["phrases"][0]["state"] == "new"
 
     read = c.get(f"/api/articles/{slug}/read").json()
     assert read["states"]["mitigate"]["state"] == "learning"
@@ -47,7 +48,7 @@ def test_full_flow(tmp_path, monkeypatch):
     assert {e["display"] for e in v["items"]} >= {"mitigate", "risk"}
     assert c.post(f"/api/entries/{wid}/state", json={"state": "known"}).status_code == 200
     assert c.post(f"/api/entries/{wid}/meaning", json={"meaning": "减轻", "note": ""}).status_code == 200
-    assert {e["display"] for e in c.get("/api/review/due").json()} == {"risk", "figure out"}  # added today, due today
+    assert {e["display"] for e in c.get("/api/review/due").json()["cards"]} == {"risk", "figure out"}  # added today, due today
     assert c.post(f"/api/review/{wid}", json={"rating": 3}).status_code == 400
     assert c.delete(f"/api/entries/{wid}").status_code == 200
 
@@ -108,18 +109,19 @@ def test_study_known_and_drop_endpoints(tmp_path):
     from app import workflow
     from app.articles import ArticleStore
     from app.db import connect
-    workflow.import_prep(ArticleStore(tmp_path / "reading"), connect(tmp_path / "data" / "vocab.db"), slug)
+    store, conn = ArticleStore(tmp_path / "reading"), connect(tmp_path / "data" / "vocab.db")
+    workflow.import_prep(store, conn, slug)
     words = {w["text"]: w for w in c.get(f"/api/articles/{slug}/study").json()["words"]}
     assert c.post(f"/api/entries/{words['novel']['id']}/state", json={"state": "known"}).status_code == 200
-    assert c.post(f"/api/articles/{slug}/drop/mitigate").status_code == 200
+    workflow.drop_word(store, conn, slug, "mitigate")
     study = c.get(f"/api/articles/{slug}/study").json()
     assert [w["text"] for w in study["words"]] == ["novel"] and study["words"][0]["state"] == "known"
     assert study["dropped"] == ["mitigate"]
     assert c.post(f"/api/articles/{slug}/drop/mitigate/undo").status_code == 200
-    assert c.post(f"/api/articles/{slug}/drop/zzz").status_code == 400
+    assert c.post(f"/api/articles/{slug}/drop/zzz/undo").status_code == 400
 
 
-def test_noted_word_is_annotated_but_never_reviewed(tmp_path):
+def test_ignored_word_is_never_annotated_or_reviewed(tmp_path):
     from contextlib import closing
     from app import judgments, vocab
     from app.db import connect
@@ -132,14 +134,14 @@ def test_noted_word_is_annotated_but_never_reviewed(tmp_path):
     c.post(f"/api/articles/{first}/selection", json={"selected": ["mitigate"]})
     with closing(connect(settings.db_path)) as conn:
         wid, before = vocab.find(conn, "word", "mitigate")["id"], judgments.all(conn)
-    assert c.post(f"/api/entries/{wid}/state", json={"state": "noted"}).json()["state"] == "noted"
+    assert c.post(f"/api/entries/{wid}/state", json={"state": "ignored"}).json()["state"] == "ignored"
     with closing(connect(settings.db_path)) as conn:
         assert judgments.all(conn) == before
 
     second = upload(b"They mitigate the damage.")
     cands = c.get(f"/api/articles/{second}/candidates").json()
     assert "mitigate" not in {w["lemma"] for g in ("words", "hidden", "proper") for w in cands[g]}
-    assert c.get(f"/api/articles/{second}/read").json()["states"]["mitigate"]["state"] == "noted"
+    assert c.get(f"/api/articles/{second}/read").json()["states"]["mitigate"]["state"] == "ignored"
     assert c.post(f"/api/articles/{second}/done").json() == {"reviewed": 0}
-    assert c.get("/api/review/due").json() == []
-    assert [w["text"] for w in c.get("/api/vocab?state=noted").json()["items"]] == ["mitigate"]
+    assert c.get("/api/review/due").json() == {"cards": [], "waiting": 0}
+    assert [w["text"] for w in c.get("/api/vocab?state=ignored").json()["items"]] == ["mitigate"]

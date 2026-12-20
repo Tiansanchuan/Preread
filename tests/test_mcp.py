@@ -66,6 +66,26 @@ def test_tools_and_annotations(env):
     assert [n for n, a in tools.items() if a.read_only_hint] == ["get_due_words"]
 
 
+def test_card_is_linked_and_served(env):
+    async def go():
+        async with Client(env.server) as c:
+            tools = (await c.list_tools()).tools
+            return tools, (await c.read_resource(mcp_server.CARD_URI)).contents[0]
+    tools, page = asyncio.run(go())
+    assert {t.name for t in tools if t.meta and t.meta["ui"]["resourceUri"] == mcp_server.CARD_URI} \
+        == {"get_due_words", "add_word"}
+    assert page.mime_type == "text/html;profile=mcp-app" and "speechSynthesis" in page.text
+
+
+def test_phonetic_is_returned(env, monkeypatch):
+    real = env.dictionary.lookup
+    monkeypatch.setattr(env.dictionary, "lookup", lambda w: {**(real(w) or {}), "phonetic": "ipa-" + w})
+    for _ in range(2):  # added, then found
+        assert env.ok("add_word", text="mitigated")["entry"]["phonetic"] == "ipa-mitigate"
+    assert env.ok("get_due_words")["words"][0]["phonetic"] == "ipa-mitigate"
+    assert env.ok("add_word", text="took into account")["entry"]["phonetic"] == ""
+
+
 def test_due_words_match_the_review_page(env):
     assert env.ok("get_due_words") == {"due_count": 0, "words": []}
     env.learning(*[f"w{i}" for i in range(12)])
@@ -124,7 +144,7 @@ def test_add_new_word_is_due_today(env):
     assert env.ok("rate_review", id=e["id"], rating=3)["state"] == "learning"
 
 
-@pytest.mark.parametrize("state", ["new", "learning", "known", "noted", "ignored"])
+@pytest.mark.parametrize("state", ["new", "learning", "known", "ignored"])
 def test_existing_word_is_returned_unchanged(env, state):
     with env.conn() as c:
         eid = vocab.create_entry(c, "word", "mitigate", "new", meaning="旧释义")

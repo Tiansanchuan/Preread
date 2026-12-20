@@ -2,7 +2,7 @@ from contextlib import closing
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlsplit
 
-from fastapi import FastAPI, File, HTTPException, Request, UploadFile
+from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -28,10 +28,6 @@ class SelectionIn(BaseModel):
 class AnswerIn(BaseModel):
     word: str
     known: bool
-
-
-class DecideIn(BaseModel):
-    add: bool
 
 
 class MarkIn(BaseModel):
@@ -93,7 +89,7 @@ class CallbackIn(BaseModel):
 
 
 def create_app(settings: Settings | None = None, ask=None, mcp_url=None) -> FastAPI:
-    """ask: the AI call (see ai.py). Without it, /prep does the AI step.
+    """ask: the AI call (see ai.py). Without it there is no AI step (tests).
     mcp_url: the app's public address; given, the ChatGPT tools are served on <mcp_url>/mcp."""
     settings = settings or Settings()
     store = ArticleStore(settings.reading_dir)
@@ -117,12 +113,17 @@ def create_app(settings: Settings | None = None, ask=None, mcp_url=None) -> Fast
     def db():
         return closing(connect(settings.db_path))
 
+    with db() as conn:  # articles imported before phrases and senses joined the reviews by themselves
+        for m in store.list():
+            if m.get("stage") == "study":
+                workflow.queue_candidates(store, conn, m["slug"])
+
     def need(slug):
         if not store.exists(slug):
             raise HTTPException(404, "article not found")
 
     def with_ai(meta):
-        return {**meta, "ai_on": bool(step), "ai_running": bool(step) and step.running(meta["slug"])}
+        return {**meta, "ai_running": bool(step) and step.running(meta["slug"])}
 
     def entry_or_404(conn, entry_id):
         e = vocab.get_entry(conn, entry_id)
@@ -138,7 +139,7 @@ def create_app(settings: Settings | None = None, ask=None, mcp_url=None) -> Fast
     # ----- which AI does the AI step -----
     def providers() -> Providers:
         if not isinstance(ask, Providers):
-            raise HTTPException(400, "网页上的 AI 没有开启")
+            raise HTTPException(400, "AI 没有开启")
         return ask
 
     def here(request):
@@ -229,7 +230,7 @@ def create_app(settings: Settings | None = None, ask=None, mcp_url=None) -> Fast
         """Blocks until the AI step is done (about a minute)."""
         need(slug)
         if not step:
-            raise HTTPException(400, "网页上的 AI 没有开启，请在 Claude Code 中运行 /prep")
+            raise HTTPException(400, "AI 没有开启")
         try:
             warnings = step.run(slug)
         except Busy:
@@ -281,35 +282,6 @@ def create_app(settings: Settings | None = None, ask=None, mcp_url=None) -> Fast
         need(slug)
         with db() as conn:
             return workflow.study_view(store, conn, slug, dictionary)
-
-    @app.post("/api/articles/{slug}/candidates/{kind}/{index}")
-    def decide(slug: str, kind: str, index: int, body: DecideIn):
-        need(slug)
-        try:
-            with db() as conn:
-                return {"id": workflow.decide_candidate(store, conn, slug, kind, index, body.add)}
-        except (ValueError, IndexError) as e:
-            raise HTTPException(400, str(e))
-
-    @app.post("/api/articles/{slug}/candidates/{kind}/{index}/undo")
-    def undo_decide(slug: str, kind: str, index: int):
-        need(slug)
-        try:
-            with db() as conn:
-                workflow.undo_candidate(store, conn, slug, kind, index)
-        except ValueError as e:
-            raise HTTPException(400, str(e))
-        return {"ok": True}
-
-    @app.post("/api/articles/{slug}/drop/{lemma}")
-    def drop(slug: str, lemma: str):
-        need(slug)
-        try:
-            with db() as conn:
-                workflow.drop_word(store, conn, slug, lemma)
-        except ValueError as e:
-            raise HTTPException(400, "已经复习过，不能排除" if "reviewed" in str(e) else str(e))
-        return {"ok": True}
 
     @app.post("/api/articles/{slug}/drop/{lemma}/undo")
     def undo_drop(slug: str, lemma: str):
@@ -409,9 +381,10 @@ def create_app(settings: Settings | None = None, ask=None, mcp_url=None) -> Fast
 
     # ----- review / vocab -----
     @app.get("/api/review/due")
-    def due():
+    def due(extra: int = Query(0, ge=0, le=50)):
         with db() as conn:
-            return workflow.review_cards(conn, dictionary)
+            cards = workflow.review_cards(conn, dictionary, extra=extra)
+            return {"cards": cards, "waiting": review.ready_count(conn) - len(cards)}
 
     @app.post("/api/review/{entry_id}")
     def rate(entry_id: int, body: RateIn):

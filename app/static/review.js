@@ -1,25 +1,43 @@
 nav('review');
-let queue = [], cur = null, revealed = false, busy = false;
+let queue = [], waiting = 0, cur = null, revealed = false, busy = false;
 const box = document.getElementById('main');
 
-async function load() { queue = await api('/api/review/due'); next(); }
+const EXTRA = 10;
+
+async function load(extra = 0) {
+  const d = await api(`/api/review/due?extra=${extra}`);
+  queue = d.cards;
+  waiting = d.waiting;
+  next();
+}
+
+const waitingText = () => (waiting ? `，还有 ${waiting} 个在排队` : '');
 
 function next() {
   box.innerHTML = '';
   revealed = false;
   cur = queue.shift();
-  if (!cur) { box.append(el('p', {}, '今天没有要复习的了 🎉')); return; }
-  box.append(el('p', { class: 'hint' }, `剩余 ${queue.length + 1}`));
+  if (!cur) {
+    box.append(el('p', {}, `今天的复习完成了 🎉${waitingText()}`));
+    if (waiting) box.append(el('button', { class: 'primary', onclick: () => load(EXTRA) },
+      `我还要学，再来 ${Math.min(EXTRA, waiting)} 个`));
+    return;
+  }
+  const left = [cur, ...queue], fresh = left.filter((c) => c.is_new).length;
+  box.append(el('p', { class: 'hint' }, `到期 ${left.length - fresh}，新的 ${fresh}${waitingText()}`));
   const card = el('div', { class: 'card' },
     el('div', { class: 'head' },
       el('b', { class: 'word big' }, cur.display),
+      cur.is_new ? el('span', { class: 'badge st-new' }, '新') : null,
       cur.type !== 'word' ? el('span', { class: 'badge' }, TYPE_ZH[cur.type]) : null,
       el('button', { onclick: () => speak(cur.speak) }, '🔊')),
     cur.example ? el('div', { class: 'ex' }, cur.example) : null,
     cur.source ? el('div', { class: 'meta' }, '来自：' + cur.source) : null);
   const show = el('button', { class: 'primary', onclick: () => reveal(card, show) }, '显示答案');
   card.append(show);
-  box.append(card);
+  box.append(card, el('div', { class: 'actions', style: 'display:flex; gap:8px' },
+    el('button', { title: '记为"会了"，不再复习', onclick: () => remove('known') }, '我本来就会'),
+    el('button', { title: '不再复习，以后也不再标注', onclick: () => remove('ignored') }, '不学')));
   speak(cur.speak);
 }
 
@@ -27,7 +45,7 @@ function reveal(card, show) {
   if (revealed) return;
   revealed = true;
   show.remove();
-  card.append(
+  card.append(...[
     cur.phonetic ? el('div', { class: 'phon' }, `/${cur.phonetic}/`) : null,
     el('div', { class: 'meaning' }, cur.meaning || '（暂无讲解）'),
     cur.example_zh ? el('div', { class: 'ex-zh' }, '句意：' + cur.example_zh) : null,
@@ -35,7 +53,22 @@ function reveal(card, show) {
     cur.dict ? el('div', { class: 'dict' }, '词典：' + cur.dict) : null,
     el('div', { class: 'actions' },
       ...[[1, '忘了'], [2, '模糊'], [3, '记得']].map(([r, label]) =>
-        el('button', { class: r === 3 ? 'primary' : null, onclick: () => rate(r) }, `${r} ${label}`))));
+        el('button', { class: r === 3 ? 'primary' : null, onclick: () => rate(r) }, `${r} ${label}`))),
+  ].filter(Boolean));
+}
+
+async function remove(state) {
+  if (!cur || busy) return;
+  busy = true;
+  try {
+    await api(`/api/entries/${cur.id}/state`, { method: 'POST', body: { state } });
+  } catch (e) {
+    console.error(e);
+    return;
+  } finally {
+    busy = false;
+  }
+  next();
 }
 
 async function rate(r) {

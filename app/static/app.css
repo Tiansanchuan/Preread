@@ -17,12 +17,12 @@ button:hover { filter: brightness(0.96); }
 .meaning { margin: 6px 0; font-size: 17px; }
 .note { font-size: 14px; color:#7c3aed; }
 .badge { font-size:12px; padding:1px 8px; border-radius:10px; background:#f3f4f6; }
-.badge.st-new, .badge.st-noted { background: var(--new); } .badge.st-learning { background: var(--learning); }
+.badge.st-new { background: var(--new); } .badge.st-learning { background: var(--learning); }
 table { width:100%; border-collapse: collapse; } td, th { border-bottom:1px solid var(--line); padding:6px; text-align:left; vertical-align: top; }
 .para { position:relative; } .para.refs { color: var(--muted); font-size: 14px; }
 .para.caption { font-style: italic; font-size: 15px; }
 .tok { cursor:pointer; border-radius:3px; } .tok:hover { background:#f3f4f6; }
-.tok.st-new, .tok.st-noted { background: var(--new); } .tok.st-learning { background: var(--learning); }
+.tok.st-new { background: var(--new); } .tok.st-learning { background: var(--learning); }
 .tok.in-phrase { text-decoration: underline 2px #16a34a; text-underline-offset: 3px; }
 .tok.sense { text-decoration: underline dotted 2px #7c3aed; text-underline-offset: 3px; }
 .page-btn { font-size: 12px; padding: 0 6px; margin-left: 6px; color: var(--muted); }

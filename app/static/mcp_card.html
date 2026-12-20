@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Preread</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { margin: 0; padding: 12px 16px; font: 15px/1.5 system-ui, sans-serif; color: CanvasText; }
+  .word { padding: 8px 0; }
+  .word + .word { border-top: 1px solid color-mix(in srgb, CanvasText 15%, transparent); }
+  .head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+  b { font-size: 18px; }
+  .phon, .ex { opacity: .75; }
+  button { min-width: 40px; min-height: 36px; font-size: 16px; cursor: pointer; }
+</style>
+</head>
+<body>
+<div id="main"></div>
+<script>
+// Shown inside ChatGPT (MCP Apps): words with their phonetics and a button that reads them aloud.
+// After a change here, raise the version in CARD_URI (mcp_server.py): hosts cache this page by its address.
+const main = document.getElementById('main');
+const send = (m) => parent.postMessage({ jsonrpc: '2.0', ...m }, '*');
+
+function el(tag, cls, text) {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  n.textContent = text;
+  return n;
+}
+
+function speak(text) {
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = 'en-US';
+  speechSynthesis.cancel();
+  speechSynthesis.speak(u);
+}
+
+function show(data) {
+  // get_due_words: never show the meaning here, the user has not answered yet
+  const words = data.entry
+    ? [{ text: data.entry.text, phonetic: data.entry.phonetic, meaning: data.entry.meaning }]
+    : (data.words || []).map((w) => ({ text: w.display, phonetic: w.phonetic, example: w.example }));
+  main.replaceChildren(...words.map((w) => {
+    const row = el('div', 'word', ''), head = el('div', 'head', '');
+    head.append(el('b', '', w.text));
+    if (w.phonetic) head.append(el('span', 'phon', `/${w.phonetic}/`));
+    if ('speechSynthesis' in window) {
+      const b = el('button', '', '🔊');
+      b.setAttribute('aria-label', `朗读 ${w.text}`);
+      b.onclick = () => speak(w.text);
+      head.append(b);
+    }
+    row.append(head);
+    if (w.meaning) row.append(el('div', '', w.meaning));
+    if (w.example) row.append(el('div', 'ex', w.example));
+    return row;
+  }));
+  if (!words.length) main.append(el('div', '', '今天没有要复习的了 🎉'));
+}
+
+addEventListener('message', (e) => {
+  const m = e.data;
+  if (e.source !== parent || !m || m.jsonrpc !== '2.0') return;
+  if (m.id === 1 && m.result) {
+    send({ method: 'ui/notifications/initialized' });
+    new ResizeObserver(() => send({ method: 'ui/notifications/size-changed',
+      params: { height: Math.ceil(document.documentElement.getBoundingClientRect().height) } })).observe(document.body);
+  } else if (m.method === 'ui/notifications/tool-result') {
+    const r = m.params;
+    if (r.isError || !r.structuredContent) main.replaceChildren(el('div', '', '没有取到单词'));
+    else show(r.structuredContent);
+  } else if (m.method === 'ui/resource-teardown' || m.method === 'ping') {
+    send({ id: m.id, result: {} });
+  }
+});
+send({ id: 1, method: 'ui/initialize', params: {
+  appInfo: { name: 'Preread', version: '1' }, appCapabilities: {}, protocolVersion: '2026-01-26' } });
+</script>
+</body>
+</html>

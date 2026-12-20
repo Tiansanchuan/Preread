@@ -106,7 +106,7 @@ def submit_selection(store, conn, slug, selected, proper_selected, shown=None) -
                           "sentence": sentences[c["sentence"]]["text"]})
     vocab.insert_words(conn, items, source)
     for lemma, row in vocab.word_rows(conn, chosen).items():
-        if row["state"] in ("known", "ignored", "noted"):
+        if row["state"] in ("known", "ignored"):
             vocab.set_state(conn, row["id"], "new")
     judgments.record(conn, judged, "select")
     store.write_json(slug, "selection.json", {"words": sorted(chosen)})
@@ -178,8 +178,9 @@ def import_prep(store, conn, slug) -> list[str]:
     old = store.read_json(slug, "prep_clean.json")
     same_candidates = old is not None and _candidate_keys(old) == _candidate_keys(clean)
     store.write_json(slug, "prep_clean.json", clean)
-    if (stage == "study" and not same_candidates) or store.read_json(slug, "study_state.json") is None:
-        store.write_json(slug, "study_state.json", {"phrase": {}, "sense": {}})
+    if stage == "study" and not same_candidates:
+        _discard_queued(store, conn, slug)
+    queue_candidates(store, conn, slug)
     store.set_stage(slug, "study")
     return warnings
 
@@ -207,7 +208,7 @@ def fix_lemma(store, conn, slug, old, new) -> None:
                 conn.execute("UPDATE OR IGNORE forms SET entry_id=? WHERE entry_id=?", (e_new["id"], e_old["id"]))
                 conn.execute("UPDATE occurrences SET entry_id=? WHERE entry_id=?", (e_new["id"], e_old["id"]))
             vocab.delete_entry(conn, e_old["id"])
-            if e_new["state"] in ("known", "ignored", "noted"):
+            if e_new["state"] in ("known", "ignored"):
                 vocab.set_state(conn, e_new["id"], "new")  # selected as unknown in this article
         elif e_old:
             with conn:
@@ -331,11 +332,12 @@ def study_view(store, conn, slug, dictionary) -> dict:
     def items(kind):
         out = []
         for i, c in enumerate(clean[kind + "s"]):
-            st = state[kind].get(str(i))
+            e = vocab.get_entry(conn, state[kind].get(str(i), {}).get("id"))
+            if e is None:  # deleted on the vocab page
+                continue
             lemmas = set(c["words"]) if kind == "phrase" else {c["word"]}
-            out.append({**c, "index": i, "example": _sentence_text(sentences, c["sentence"]),
-                        "marks": _marks(paras, tokens, sentences, c["sentence"], lemmas),
-                        "status": st["status"] if st else None})
+            out.append({**c, "id": e["id"], "state": e["state"], "example": _sentence_text(sentences, c["sentence"]),
+                        "marks": _marks(paras, tokens, sentences, c["sentence"], lemmas)})
         return out
 
     own = {str(st.get("id")) for kind in state.values() for st in kind.values() if st.get("id")}
@@ -382,62 +384,59 @@ def _remember_local_sense(store, slug, entry_id, lemma, sentence):
         store.write_json(slug, "local_senses.json", local)
 
 
-def decide_candidate(store, conn, slug, kind, index, add):
-    if kind not in ("phrase", "sense"):
-        raise ValueError(kind)
-    clean = store.read_json(slug, "prep_clean.json")
-    item = clean[kind + "s"][index]
+def queue_candidates(store, conn, slug) -> None:
+    """Every phrase and sense the AI found becomes an entry, like the selected words: `new`, so it joins
+    the reviews by itself. One that is already in the vocabulary keeps its state. Safe to repeat."""
     with store.lock:
-        return _decide_locked(store, conn, slug, kind, index, add, item)
+        clean = store.read_json(slug, "prep_clean.json")
+        if clean is None:
+            return
+        old = store.read_json(slug, "study_state.json")
+        state = old or {"phrase": {}, "sense": {}}
+        sentences, meta = store.read_json(slug, "sentences.json"), store.meta(slug)
+        changed = old is None
+        for kind in ("phrase", "sense"):
+            for i, item in enumerate(clean[kind + "s"]):
+                if str(i) in state[kind]:
+                    continue
+                if kind == "phrase":
+                    created = vocab.find(conn, "phrase", " ".join(item["words"])) is None
+                    eid = vocab.add_phrase(conn, item["words"], "new", item["meaning"], item["note"])
+                else:
+                    created = True
+                    eid = vocab.add_sense(conn, item["word"], "new", item["meaning"], item["note"])
+                    _remember_local_sense(store, slug, eid, item["word"], item["sentence"])
+                sentence = _sentence_text(sentences, item["sentence"])
+                if sentence:
+                    # the article's date, so that the newest article comes first in the reviews
+                    vocab.add_occurrence(conn, eid, meta["title"], sentence, item.get("sentence_zh", ""),
+                                         created_at=meta["created_at"])
+                state[kind][str(i)] = {"id": eid, "created": created}
+                changed = True
+        if changed:
+            store.write_json(slug, "study_state.json", state)
 
 
-def _decide_locked(store, conn, slug, kind, index, add, item):
-    state = store.read_json(slug, "study_state.json", {"phrase": {}, "sense": {}})
-    if str(index) in state[kind]:
-        return state[kind][str(index)].get("id")
-    eid = None
-    if add:
-        if kind == "phrase":
-            created = vocab.find(conn, "phrase", " ".join(item["words"])) is None
-            eid = vocab.add_phrase(conn, item["words"], "new", item["meaning"], item["note"])
-        else:
-            created = True
-            eid = vocab.add_sense(conn, item["word"], "new", item["meaning"], item["note"])
-            _remember_local_sense(store, slug, eid, item["word"], item["sentence"])
-        sentence = _sentence_text(store.read_json(slug, "sentences.json"), item["sentence"])
-        if sentence:
-            vocab.add_occurrence(conn, eid, store.meta(slug)["title"], sentence, item.get("sentence_zh", ""))
-        review.start_learning(conn, eid)
-        state[kind][str(index)] = {"status": "added", "id": eid, "created": created}
-    else:
-        state[kind][str(index)] = {"status": "skipped"}
-    store.write_json(slug, "study_state.json", state)
-    return eid
-
-
-def undo_candidate(store, conn, slug, kind, index) -> None:
-    """Revert an 加入/跳过 decision on a study-page candidate."""
-    if kind not in ("phrase", "sense"):
-        raise ValueError(kind)
+def _discard_queued(store, conn, slug) -> None:
+    """The AI step gave other candidates: forget the old ones, and delete the entries that only this
+    article added and nobody has touched yet."""
     with store.lock:
-        state = store.read_json(slug, "study_state.json", {"phrase": {}, "sense": {}})
-        st = state[kind].pop(str(index), None)
-        if st and st.get("status") == "added" and st.get("id"):
-            eid = st["id"]
-            if st.get("created", True):
-                vocab.delete_entry(conn, eid)
-            else:
-                try:
-                    review.undo_study(conn, eid)
-                except ValueError:
-                    pass
-            if kind == "sense":
-                local = [x for x in store.read_json(slug, "local_senses.json", []) if x["id"] != eid]
-                store.write_json(slug, "local_senses.json", local)
-        store.write_json(slug, "study_state.json", state)
+        state = store.read_json(slug, "study_state.json") or {}
+        source, gone = store.meta(slug)["title"], set()
+        for st in (st for kind in state.values() for st in kind.values()):
+            e = vocab.get_entry(conn, st.get("id"))
+            if not e or e["state"] != "new" or not st.get("created"):
+                continue
+            if conn.execute("SELECT 1 FROM occurrences WHERE entry_id=? AND source!=?", (e["id"], source)).fetchone():
+                continue
+            vocab.delete_entry(conn, e["id"])
+            gone.add(e["id"])
+        local = store.read_json(slug, "local_senses.json", [])
+        store.write_json(slug, "local_senses.json", [x for x in local if x["id"] not in gone])
+        store.write_json(slug, "study_state.json", {"phrase": {}, "sense": {}})
 
 
-# ---------- meanings / status ----------
+# ---------- meanings ----------
 
 def apply_meanings(conn, items):
     n, warnings = 0, []
@@ -465,23 +464,11 @@ def page_images(store, slug) -> list[Path]:
     return sorted((store.path(slug) / "pages").glob("page-*"), key=_page_no)
 
 
-def status(store, conn) -> dict:
-    arts = []
-    for m in store.list():
-        slug, d = m["slug"], store.path(m["slug"])
-        item = {"slug": slug, "title": m["title"], "stage": m["stage"], "todo": None}
-        if m["stage"] == "needs_ocr":
-            item["todo"] = "ocr"
-            item["images"] = [str(p) for p in page_images(store, slug)]
-            item["write_to"] = str(d / "ocr.md")
-        elif m["stage"] == "needs_prep":
-            item["todo"] = "prep"
-            item["input"] = str(write_prep_input(store, slug))
-            item["write_to"] = str(d / "prep.json")
-        arts.append(item)
+def missing_meanings(store, conn) -> list[dict]:
+    """Entries to explain, without the words that an article's own prep is about to explain."""
     pending = {w for m in store.list() if m["stage"] == "needs_prep"
                for w in (store.read_json(m["slug"], "selection.json") or {}).get("words", [])}
-    return {"articles": arts, "missing_meanings": vocab.missing_meanings(conn, pending)}
+    return vocab.missing_meanings(conn, pending)
 
 
 # ---------- reading ----------
@@ -505,11 +492,57 @@ def _phrase_spans(conn, tokens):
     return spans
 
 
+def _split_phrase_spans(store, conn, slug, doc, tokens, found):
+    """This article's own phrases in the sentence the AI took them from, when the words are not side by
+    side there (figure it out) or one is missing (the deal's off): one span per word."""
+    clean = store.read_json(slug, "prep_clean.json") or {}
+    state = store.read_json(slug, "study_state.json") or {}
+    texts = {str(p["id"]): p["text"] for p in doc["paragraphs"]}
+    by_sentence = {}
+    for pid, toks in tokens.items():
+        for t in toks:
+            by_sentence.setdefault(t["n"], (pid, []))[1].append(t)
+    seen = {(x["id"], x["para"], x["s"]) for x in found}
+    spans = []
+    for i, item in enumerate(clean.get("phrases", [])):
+        e = vocab.get_entry(conn, state.get("phrase", {}).get(str(i), {}).get("id"))
+        if not e or e["state"] not in ("new", "learning") or item["sentence"] not in by_sentence:
+            continue
+        pid, toks = by_sentence[item["sentence"]]
+        if any((e["id"], int(pid), t["s"]) in seen for t in toks):
+            continue
+        for t in _loose_match(item["words"], toks, texts[pid]):
+            spans.append({"id": e["id"], "state": e["state"], "text": e["text"], "meaning": e["meaning"],
+                          "para": int(pid), "s": t["s"], "e": t["e"]})
+    return spans
+
+
+def _loose_match(words, toks, text, gap=8):
+    """The tokens that match most of `words` in order, at most `gap` apart, the closest together."""
+    def same(t, w):
+        return w in (t["l"], text[t["s"]:t["e"]].lower())
+    best, best_key = [], (0, 0)
+    for start in range(len(toks)):
+        for first in range(len(words)):
+            if not same(toks[start], words[first]):
+                continue
+            hit = [start]
+            for w in words[first + 1:]:
+                nxt = next((j for j in range(hit[-1] + 1, min(len(toks), hit[-1] + 1 + gap)) if same(toks[j], w)), None)
+                if nxt is not None:
+                    hit.append(nxt)
+            key = (len(hit), hit[0] - hit[-1])
+            if key > best_key:
+                best, best_key = [toks[j] for j in hit], key
+    # a single short word (be, in) says nothing about where the phrase is
+    return best if len(best) > 1 or (best and best[0]["e"] - best[0]["s"] > 3) else []
+
+
 def _sense_spans(store, conn, slug, tokens):
     spans = []
     for ls in store.read_json(slug, "local_senses.json", []):
         e = vocab.get_entry(conn, ls["id"])
-        if not e or ls["sentence"] is None:
+        if not e or e["state"] not in ("new", "learning") or ls["sentence"] is None:
             continue
         for pid, toks in tokens.items():
             for t in toks:
@@ -551,6 +584,7 @@ def read_view(store, conn, slug) -> dict:
     lemmas = {t["l"] for toks in tokens.values() for t in toks}
     states = {l: {"id": r["id"], "state": r["state"]} for l, r in vocab.word_rows(conn, lemmas).items()}
     phrases, senses = _phrase_spans(conn, tokens), _sense_spans(store, conn, slug, tokens)
+    phrases += _split_phrase_spans(store, conn, slug, doc, tokens, phrases)
     out_tokens, phrases, senses = _to_utf16(doc, tokens, phrases, senses)
     return {"title": store.meta(slug)["title"], "paragraphs": doc["paragraphs"],
             "refs_start": doc["refs_start"], "tokens": out_tokens, "states": states,
@@ -644,13 +678,13 @@ def finish_reading(store, conn, slug, now=None) -> int:
     return n
 
 
-def review_cards(conn, dictionary, now=None) -> list[dict]:
+def review_cards(conn, dictionary, now=None, extra=0) -> list[dict]:
     out = []
-    for e in review.due_entries(conn, now=now):
+    for e in review.due_entries(conn, now=now, extra=extra):
         word = vocab.display_text(conn, e)
         occ = vocab.latest_sentence(conn, e["id"]) or {}
         d = (dictionary.lookup(word) if e["type"] != "phrase" else None) or {}
-        out.append({"id": e["id"], "type": e["type"], "display": word, "speak": word,
+        out.append({"id": e["id"], "type": e["type"], "is_new": e["state"] == "new", "display": word, "speak": word,
                     "meaning": e["meaning"], "note": e["note"],
                     "example": occ.get("sentence", ""), "example_zh": occ.get("translation", ""),
                     "source": occ.get("source", ""),
