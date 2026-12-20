@@ -63,7 +63,7 @@ function addForm(r) {
         text: lemma.value, meaning: m, note: note.value, sentence: sentence.value,
         phrase: isWord ? phrase.value : '', phrase_meaning: isWord ? phraseMeaning.value : '' } });
       current = res.lemma;
-      $('result').replaceChildren(el('p', { class: 'ok' }, `已加入「${res.lemma}」，开始复习。`), existingView(res));
+      $('result').replaceChildren(el('p', { class: 'ok' }, `已加入「${res.entry.display}」，开始复习。`), existingView(res));
       load();
     } finally { submit.disabled = false; }
   } }, '加入生词并开始复习');

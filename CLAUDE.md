@@ -67,7 +67,7 @@ Each article is a folder `reading/<slug>/` of JSON files, not DB rows. A stage i
 
 **DB** (`db.py`): integer IDs, **no foreign keys**; application code deletes dependent rows itself (`vocab.delete_entry`). Migrations run in `_migrate` on every connect and are gated by `PRAGMA user_version`.
 
-Entry types are `word` / `phrase` / `sense`. States:
+Entry types are `word` / `phrase` / `sense`. A phrase's `text` holds its lemmas (`the chip be down`), for matching only; `display` is how it is written (`the chips are down`), empty when nobody gave a spelling. Show entries through `vocab.display_text`. States:
 
 | State | UI | Meaning |
 |---|---|---|

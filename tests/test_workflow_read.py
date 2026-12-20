@@ -1,3 +1,5 @@
+import json
+
 import pytest
 
 from datetime import datetime, timedelta, timezone
@@ -136,3 +138,32 @@ def test_mark_sense_twice_and_bad_action(store, conn):
     with pytest.raises(ValueError):
         workflow.mark_word(store, conn, slug, "brandnew", 1, "bogus")
     assert conn.execute("SELECT COUNT(*) FROM entries").fetchone()[0] == n
+
+
+def test_phrase_is_shown_as_written_and_matched_by_lemmas(store, conn):
+    slug = store.create("b.txt", b"He knew the chips were down.")
+    workflow.ingest(store, conn, slug)
+    workflow.submit_selection(store, conn, slug, [], [])
+    phrase = {"text": "the chips are down", "words": ["the", "chip", "be", "down"], "meaning": "关键时刻", "sentence": 0}
+    (store.path(slug) / "prep.json").write_text(json.dumps({"phrases": [phrase]}), encoding="utf-8")
+    workflow.import_prep(store, conn, slug)
+    e = vocab.find(conn, "phrase", "the chip be down")
+    assert vocab.display_text(conn, e) == "the chips are down"
+    assert workflow.study_view(store, conn, slug, Dictionary("missing.db"))["phrases"][0]["text"] == "the chips are down"
+    span = workflow.read_view(store, conn, slug)["phrases"][0]
+    assert (span["text"], span["s"], span["e"]) == ("the chips are down", 8, 27)
+    assert [o["text"] for o in workflow.owned_items(store, conn, slug)] == ["the chip be down"]
+    assert [r["display"] for r in vocab.search(conn, q="the chips")] == ["the chips are down"]
+
+
+def test_fill_phrase_display_keeps_everything_else(store, conn):
+    from scripts.fill_phrase_display import fill
+    slug = store.create("c.txt", b"x")
+    phrase = {"text": "go down swinging", "words": ["go", "down", "swing"]}
+    (store.path(slug) / "prep.json").write_text(json.dumps({"phrases": [phrase]}), encoding="utf-8")
+    p = vocab.add_phrase(conn, phrase["words"], "new", "奋战到底", "n")
+    review.start_learning(conn, p)
+    before = vocab.get_entry(conn, p)
+    assert fill(conn, store.path(slug).parent) == [("go down swing", "go down swinging")]
+    assert vocab.get_entry(conn, p) == {**before, "display": "go down swinging"}
+    assert fill(conn, store.path(slug).parent) == []

@@ -146,7 +146,7 @@ def write_prep_input(store, slug) -> Path:
 
 
 def _candidate_keys(clean):
-    return ([p["text"] for p in clean.get("phrases", [])], [s["word"] for s in clean.get("senses", [])])
+    return ([" ".join(p["words"]) for p in clean.get("phrases", [])], [s["word"] for s in clean.get("senses", [])])
 
 
 def import_prep(store, conn, slug) -> list[str]:
@@ -222,13 +222,13 @@ def owned_items(store, conn, slug) -> list[dict]:
         o["found_in"] |= set(found_in)
 
     for sp in _phrase_spans(conn, body, vocab.all_phrases(conn)):
-        add("phrase", sp["text"], sp["meaning"], [sp["n"]])
+        add("phrase", sp["key"], sp["meaning"], [sp["n"]])
     for lemma, meaning in vocab.all_senses(conn):
         if lemma in where:
             add("sense", lemma, meaning, where[lemma])
     clean = store.read_json(slug, "prep_clean.json") or {}
     for p in clean.get("phrases", []):
-        add("phrase", p["text"], p["meaning"], [p["sentence"]])
+        add("phrase", " ".join(p["words"]), p["meaning"], [p["sentence"]])
     for s in clean.get("senses", []):
         add("sense", s["word"], s["meaning"], {s["sentence"]} | where.get(s["word"], set()), [s["sentence"]])
     return list(out.values())
@@ -385,7 +385,8 @@ def study_view(store, conn, slug, dictionary) -> dict:
             if e is None:  # deleted on the vocab page
                 continue
             lemmas = set(c["words"]) if kind == "phrase" else {c["word"]}
-            out.append({**c, "id": e["id"], "state": e["state"], "example": _sentence_text(sentences, c["sentence"]),
+            shown = {"text": vocab.display_text(conn, e)} if kind == "phrase" else {}
+            out.append({**c, **shown, "id": e["id"], "state": e["state"], "example": _sentence_text(sentences, c["sentence"]),
                         "marks": _marks(paras, tokens, sentences, c["sentence"], lemmas)})
         return out
 
@@ -422,7 +423,7 @@ def _learning_seen_again(store, conn, slug, skip_lemmas, skip_ids, sentences, pa
         out.append({"id": sp["id"], "type": "phrase", "text": sp["text"], "state": sp["state"],
                     "meaning": sp["meaning"], "note": e["note"] if e else "",
                     "example": _sentence_text(sentences, sid),
-                    "marks": _marks(paras, tokens, sentences, sid, set(sp["text"].split()))})
+                    "marks": _marks(paras, tokens, sentences, sid, set(sp["key"].split()))})
     return out
 
 
@@ -450,7 +451,8 @@ def queue_candidates(store, conn, slug) -> None:
                     continue
                 if kind == "phrase":
                     created = vocab.find(conn, "phrase", " ".join(item["words"])) is None
-                    eid = vocab.add_phrase(conn, item["words"], "new", item["meaning"], item["note"])
+                    eid = vocab.add_phrase(conn, item["words"], "new", item["meaning"], item["note"],
+                                           display=item["text"])
                 else:
                     created = True
                     eid = vocab.add_sense(conn, item["word"], "new", item["meaning"], item["note"])
@@ -536,7 +538,8 @@ def _phrase_spans(conn, tokens, phrases=None):
             window = toks[i:i + len(seq)]
             if len(window) == len(seq) and [t["l"] for t in window] == seq \
                     and all(t["n"] == window[0]["n"] for t in window):
-                spans.append({"id": ph["id"], "state": ph["state"], "text": ph["text"],
+                spans.append({"id": ph["id"], "state": ph["state"], "key": ph["text"],
+                              "text": vocab.display_text(conn, ph),
                               "meaning": ph["meaning"], "para": int(pid), "n": window[0]["n"],
                               "s": window[0]["s"], "e": window[-1]["e"]})
     return spans
@@ -562,7 +565,7 @@ def _split_phrase_spans(store, conn, slug, doc, tokens, found):
         if any((e["id"], int(pid), t["s"]) in seen for t in toks):
             continue
         for t in _loose_match(item["words"], toks, texts[pid]):
-            spans.append({"id": e["id"], "state": e["state"], "text": e["text"], "meaning": e["meaning"],
+            spans.append({"id": e["id"], "state": e["state"], "text": vocab.display_text(conn, e), "meaning": e["meaning"],
                           "para": int(pid), "s": t["s"], "e": t["e"]})
     return spans
 

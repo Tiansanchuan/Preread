@@ -14,7 +14,8 @@ CREATE TABLE IF NOT EXISTS entries (
   fsrs_card TEXT,
   due TEXT,
   created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
+  updated_at TEXT NOT NULL,
+  display TEXT NOT NULL DEFAULT ''
 );
 CREATE UNIQUE INDEX IF NOT EXISTS ux_entries_key ON entries(type, text, parent_id);
 CREATE INDEX IF NOT EXISTS ix_entries_due ON entries(state, due);
@@ -62,6 +63,9 @@ def _migrate(conn) -> None:
     if "translation" not in cols:
         with conn:
             conn.execute("ALTER TABLE occurrences ADD COLUMN translation TEXT NOT NULL DEFAULT ''")
+    if "display" not in {r[1] for r in conn.execute("PRAGMA table_info(entries)")}:
+        with conn:
+            conn.execute("ALTER TABLE entries ADD COLUMN display TEXT NOT NULL DEFAULT ''")
     if conn.execute("PRAGMA user_version").fetchone()[0] < 1:
         _backfill_judgments(conn)
     if conn.execute("PRAGMA user_version").fetchone()[0] < 2:

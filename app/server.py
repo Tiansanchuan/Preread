@@ -459,7 +459,7 @@ def create_app(settings: Settings | None = None, ask=None, mcp_url=None) -> Fast
                                  body.sentence, body.phrase, body.phrase_meaning)
             except ValueError as e:
                 raise HTTPException(400, str(e))
-            return manual.lookup(conn, dictionary, vocab.display_text(conn, vocab.get_entry(conn, eid)))
+            return manual.lookup(conn, dictionary, vocab.get_entry(conn, eid)["text"])
 
     @app.post("/api/entries/{entry_id}/sentences")
     def add_sentence(entry_id: int, body: SentenceIn):

@@ -100,11 +100,14 @@ def latest_sentence(conn, entry_id):
     return dict(r) if r else None
 
 
-def add_phrase(conn, lemmas, state, meaning="", note="") -> int:
+def add_phrase(conn, lemmas, state, meaning="", note="", display="") -> int:
+    """`text` holds the lemmas, for matching; display: how the phrase is written (the chips are down).
+    The first spelling given stays."""
     words = [w.lower() for w in lemmas if w.strip()]
     pid = create_entry(conn, "phrase", " ".join(words), state, meaning=meaning, note=note)
     ids = word_ids(conn, set(words))
     with conn:
+        conn.execute("UPDATE entries SET display=? WHERE id=? AND display=''", (display.strip(), pid))
         conn.executemany("INSERT OR IGNORE INTO entry_words(phrase_id, word_id) VALUES (?,?)",
                          [(pid, w) for w in ids.values()])
     return pid
@@ -150,7 +153,7 @@ def display_text(conn, entry) -> str:
     if entry["type"] == "sense":
         parent = get_entry(conn, entry["parent_id"])
         return parent["text"] if parent else entry["text"].split("#")[0]
-    return entry["text"]
+    return entry["display"] or entry["text"]
 
 
 def delete_entry(conn, entry_id) -> None:
@@ -172,8 +175,8 @@ def _tz(tz_minutes: int) -> str:
 def _filters(q="", type_=None, state=None, date_from="", date_to="", source="", tz_minutes=0):
     sql, params = " WHERE 1=1", []
     if q:
-        sql += " AND text LIKE ?"
-        params.append(q.lower() + "%")
+        sql += " AND (text LIKE ? OR display LIKE ?)"
+        params += [q.lower() + "%"] * 2
     if type_:
         sql += " AND type=?"
         params.append(type_)
