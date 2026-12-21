@@ -128,7 +128,9 @@ Each user chooses provider and model on `/settings`; the choice is kept in their
 
 **OAuth** (`oauth.py`, on when both the login and `--mcp` are on): `/mcp` takes only its own bearer tokens, never the web cookie. ChatGPT is the only client, recognised by its fixed client ID and callback (public client, PKCE, nothing registered or fetched); a user's web password is the consent. Tokens name their user, are signed with the secret in that user's `auth.json` and are not stored, so a new password plus a restart cancels them.
 
-**Server**: the app listens on 127.0.0.1 only. A public server must run `serve --require-login` behind an HTTPS reverse proxy on the same machine. `deploy/install.sh` installs or updates an Ubuntu server (usage, update and restore steps are in its header); code and data live in separate folders there.
+**Server**: the app listens on 127.0.0.1 only. A public server must run `serve --require-login` behind an HTTPS reverse proxy on the same machine. `deploy/install.sh` installs an Ubuntu server (usage and restore steps are in its header); code and data live in separate folders there.
+
+**Deploying** (only when the user asks): run the tests, `git push`, then `ssh preread sudo bash /opt/preread/deploy/update.sh` (`preread` is an SSH alias on the owner's computer). `update.sh` backs up, fast-forwards to `origin/main`, runs `install.sh` only when `requirements.txt` or `deploy/` changed (otherwise just restarts), and checks that the app answers; if it does not, it returns to the previous commit and, when the schema version changed, restores the vocab DBs from that backup. The site is down for a few seconds. Read-only checks over SSH (status, logs) need no permission; anything that changes the server's data needs a backup and the user's consent.
 
 ## Conventions
 

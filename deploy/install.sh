@@ -3,7 +3,7 @@
 #
 #   first time:  sudo git clone https://github.com/Tiansanchuan/Preread.git /opt/preread
 #                sudo bash /opt/preread/deploy/install.sh <host name> <time zone>
-#   update:      sudo git -C /opt/preread pull --ff-only && sudo bash /opt/preread/deploy/install.sh
+#   update:      sudo bash /opt/preread/deploy/update.sh   (backs up, pulls, restarts, rolls back on failure)
 #   restore:     sudo systemctl stop preread
 #                sudo tar -xzf <backup>.tar.gz -C /var/lib/preread
 #                sudo find /var/lib/preread -name 'vocab.db-*' -delete
