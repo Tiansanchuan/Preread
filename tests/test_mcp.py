@@ -62,7 +62,7 @@ def test_tools_and_annotations(env):
         async with Client(env.server) as c:
             return (await c.list_tools()).tools
     tools = {t.name: t.annotations for t in asyncio.run(go())}
-    assert set(tools) == {"get_due_words", "rate_review", "add_word"}
+    assert set(tools) == {"get_due_words", "rate_review", "add_word", "update_word"}
     assert [n for n, a in tools.items() if a.read_only_hint] == ["get_due_words"]
 
 
@@ -158,7 +158,7 @@ def test_add_new_word_is_due_today(env):
     assert r["added"] and r["in_dict"]
     e = r["entry"]
     assert (e["text"], e["state"], e["meaning"], e["note"]) == ("mitigate", "learning", "缓解", "正式")
-    assert e["sentences"] == [{"sentence": "It mitigated risk.", "translation": "它降低了风险。", "source": "手动添加"}]
+    assert [{k: v for k, v in s.items() if k != "id"} for s in e["sentences"]] == [{"sentence": "It mitigated risk.", "translation": "它降低了风险。", "source": "手动添加"}]
     [w] = env.ok("get_due_words")["words"]
     assert (w["id"], w["example_zh"]) == (e["id"], "它降低了风险。")
     assert env.ok("rate_review", id=e["id"], rating=3)["state"] == "learning"
@@ -191,6 +191,40 @@ def test_adding_twice_adds_once(env, text, again, kind):
     before = env.dump()
     second = env.ok("add_word", text=again)
     assert not second["added"] and second["entry"] == first["entry"]
+    assert env.dump() == before
+
+
+def test_update_word(env):
+    eid = env.ok("add_word", text="took into account", meaning="考虑", note="旧说明",
+                 sentence="They took it into account.")["entry"]["id"]
+    with env.conn() as c:
+        for i in range(4):
+            vocab.add_occurrence(c, eid, "a.txt", f"Sentence {i}.")
+    before = env.dump()
+    shown = env.ok("update_word", text="take into account")["entry"]
+    assert shown["id"] == eid and len(shown["sentences"]) == 5
+    assert env.ok("update_word", id=eid)["entry"] == shown
+    assert env.dump() == before
+    bad = [s["id"] for s in shown["sentences"] if s["sentence"].startswith("Sentence")][:2]
+    r = env.ok("update_word", id=eid, meaning=" 把…考虑在内 ", delete_sentences=bad,
+               add_sentence="Take the cost into account.", sentence_zh="把成本考虑在内。")["entry"]
+    assert (r["meaning"], r["note"]) == ("把…考虑在内", "旧说明")
+    assert [s["sentence"] for s in r["sentences"]][:1] == ["Take the cost into account."]
+    assert r["sentences"][0]["translation"] == "把成本考虑在内。"
+    assert [s["sentence"] for s in r["sentences"]][1:] == ["Sentence 1.", "Sentence 0.", "They took it into account."]
+    assert env.ok("update_word", id=eid, note="")["entry"]["note"] == ""
+    assert env.ok("update_word", id=eid)["entry"]["meaning"] == "把…考虑在内"
+
+
+def test_update_word_refuses(env):
+    a = env.ok("add_word", text="mitigate", sentence="It mitigated risk.")["entry"]
+    b = env.ok("add_word", text="account", sentence="An account.")["entry"]
+    before = env.dump()
+    assert "没有这个词" in env.error("update_word", text="flibbertix", meaning="x")
+    assert "没有这个词" in env.error("update_word", id=999, meaning="x")
+    assert "请给出" in env.error("update_word", meaning="x")
+    assert "释义不能为空" in env.error("update_word", id=a["id"], meaning="  ")
+    assert "不属于" in env.error("update_word", id=a["id"], meaning="新", delete_sentences=[b["sentences"][0]["id"]])
     assert env.dump() == before
 
 

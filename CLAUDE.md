@@ -123,6 +123,7 @@ Each user chooses provider and model on `/settings`; the choice is kept in their
 - `get_due_words`: the same queue as the review page. `extra` gives `limit` more past the daily limits; when today's words are done, the card has the review page's "我还要学" button, which sends that request as the user's chat message (`ui/message`).
 - `rate_review`: refuses an entry that is not due, so a retry counts once.
 - `add_word`: looks up first; an existing entry is returned unchanged, unlike the vocab page.
+- `update_word`: changes an existing entry (by id or text): meaning, note, deletes sentences by id, adds one. With nothing to change it returns the entry with all its sentences and their ids; it never adds an entry.
 - `get_due_words` and `add_word` also show a card in the chat (MCP Apps, `static/mcp_card.html`) with phonetics and a read-aloud button. `INSTRUCTIONS` and the tool descriptions tell ChatGPT to leave the card as it is and not restate it. Raise the version in `CARD_URI` when that page changes.
 
 **OAuth** (`oauth.py`, on when both the login and `--mcp` are on): `/mcp` takes only its own bearer tokens, never the web cookie. ChatGPT is the only client, recognised by its fixed client ID and callback (public client, PKCE, nothing registered or fetched); a user's web password is the consent. Tokens name their user, are signed with the secret in that user's `auth.json` and are not stored, so a new password plus a restart cancels them.
