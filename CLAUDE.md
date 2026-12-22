@@ -91,7 +91,7 @@ Entry types are `word` / `phrase` / `sense`. A phrase's `text` holds its lemmas 
 
 **Into `learning`**: the first rating of a `new` entry, or `review.start_learning`, which skips the queue: the entry is due at once and has no FSRS card until its first review. `vocab.set_state` refuses `learning`.
 
-**Manual adding** (`manual.py`, vocab page): look up a word/phrase (lemmatized), show the existing entry with editable sentences and phrases, or add it as `learning` with a `manual` judgment. Sentences go to `occurrences` with source `手动添加`; re-adding an entry resets its `created_at` to today. A meaning left empty is filled by the next prep or "done reading" through `missing_meanings`. The vocab list is grouped by local day of `created_at`.
+**Manual adding** (`manual.py`, vocab page): look up a word/phrase (lemmatized), show the existing entry with editable sentences and phrases, or add it as `learning` with a `manual` judgment. Sentences go to `occurrences` with source `手动添加`; re-adding an entry resets its `created_at` to today. The "AI 补全" button (`AIStep.draft`) only fills the form, completing the word or phrase and writing the meaning, note and sentence translation; the user checks it and adds it. A meaning left empty is filled by the next prep or "done reading" through `missing_meanings`. The vocab list is grouped by local day of `created_at`.
 
 ## Known-word model
 

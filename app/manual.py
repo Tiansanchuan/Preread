@@ -84,7 +84,7 @@ def _add_sentence(conn, eid, sentence, translation=""):
     vocab.add_occurrence(conn, eid, SOURCE, sentence, translation.strip())
 
 
-def add_phrase(conn, dictionary, text, meaning="", note="", sentence="", word_id=None) -> int:
+def add_phrase(conn, dictionary, text, meaning="", note="", sentence="", word_id=None, translation="") -> int:
     """`text` as the user wrote it is what is shown; its lemmas are what is matched."""
     text = " ".join(text.split())
     lem = lemmas(dictionary, text.lower()) or text.lower().split()
@@ -100,15 +100,15 @@ def add_phrase(conn, dictionary, text, meaning="", note="", sentence="", word_id
     if word_id:
         with conn:
             conn.execute("INSERT OR IGNORE INTO entry_words(phrase_id, word_id) VALUES (?,?)", (pid, word_id))
-    _add_sentence(conn, pid, sentence)
+    _add_sentence(conn, pid, sentence, translation)
     _start(conn, pid)
     return pid
 
 
-def add(conn, dictionary, text, meaning="", note="", sentence="", phrase="", phrase_meaning="") -> int:
+def add(conn, dictionary, text, meaning="", note="", sentence="", translation="") -> int:
     """Add a word (or a phrase) as something to learn. An existing entry is re-filed under today."""
     if len(text.split()) > 1:
-        return add_phrase(conn, dictionary, text, meaning, note, sentence)
+        return add_phrase(conn, dictionary, text, meaning, note, sentence, translation=translation)
     text = " ".join(text.lower().split())
     if not text:
         raise ValueError("请输入单词")
@@ -119,11 +119,29 @@ def add(conn, dictionary, text, meaning="", note="", sentence="", phrase="", phr
         if meaning.strip() or note.strip():
             vocab.update_meaning(conn, eid, meaning.strip() or e["meaning"], note.strip() or e["note"])
     judgments.record(conn, [(text, False)], "manual")
-    _add_sentence(conn, eid, sentence)
+    _add_sentence(conn, eid, sentence, translation)
     _start(conn, eid)
-    if phrase.strip():
-        add_phrase(conn, dictionary, phrase, phrase_meaning, sentence=sentence, word_id=eid)
     return eid
+
+
+def draft_input(text, sentence="") -> str:
+    """What the AI gets to fill in the add form."""
+    text = " ".join(text.split())
+    if not text:
+        raise ValueError("请输入单词或短语")
+    sentence = " ".join(sentence.split())
+    return f"## Entry\n{text}\n" + (f"\n## Sentence\n{sentence}\n" if sentence else "")
+
+
+def draft_result(raw, text, sentence="") -> dict:
+    """The AI's answer as form values for the user to check; nothing is saved."""
+    def s(k):
+        v = raw.get(k) if isinstance(raw, dict) else None
+        if not isinstance(v, str):
+            raise ValueError(f"缺少 {k}")
+        return " ".join(v.split())
+    return {"text": s("text") or " ".join(text.split()), "meaning": s("meaning"), "note": s("note"),
+            "translation": s("sentence_zh") if sentence.strip() else ""}
 
 
 def add_sentence(conn, entry_id, sentence, translation="") -> None:

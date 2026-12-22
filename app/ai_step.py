@@ -6,7 +6,7 @@ import json
 import threading
 from contextlib import closing
 
-from . import ai, workflow
+from . import ai, manual, workflow
 from .db import connect
 
 STAGES = ("needs_ocr", "needs_prep")
@@ -49,6 +49,11 @@ class AIStep:
         """What the user added while reading and nobody explained yet; returns the cards. No call when there is
         nothing."""
         return self._alone((slug, "explain"), lambda: self._explain(slug))
+
+    def draft(self, text, sentence="") -> dict:
+        """Form values for a word or phrase the user is adding by hand; the user checks them, nothing is saved."""
+        source = manual.draft_input(text, sentence)
+        return self._alone(("draft", source), lambda: manual.draft_result(ai.draft(self.ask, source), text, sentence))
 
     def _alone(self, key, work):
         with self._lock:

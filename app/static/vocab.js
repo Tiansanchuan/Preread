@@ -50,9 +50,8 @@ function addForm(r) {
   const meaning = el('textarea', { rows: 2 }); meaning.value = prefill;
   const note = el('input', { placeholder: '词根、联想、用法…（可选）' });
   const sentence = el('textarea', { rows: 2, placeholder: '在哪儿看到/听到的句子（可选）' });
-  const isWord = r.kind === 'word';
-  const phrase = el('input', { placeholder: '比如 take into account（可选）' });
-  const phraseMeaning = el('input', { placeholder: '短语释义（可选）' });
+  const translation = el('input', { placeholder: '例句的中文翻译（可选）' });
+  const status = el('span', { class: 'hint' });
   const submit = el('button', { class: 'primary', onclick: async () => {
     let m = meaning.value.trim();
     // Untouched dictionary text + an example sentence: leave it to the AI step to write the meaning in context.
@@ -60,25 +59,39 @@ function addForm(r) {
     submit.disabled = true;
     try {
       const res = await api('/api/manual', { method: 'POST', body: {
-        text: lemma.value, meaning: m, note: note.value, sentence: sentence.value,
-        phrase: isWord ? phrase.value : '', phrase_meaning: isWord ? phraseMeaning.value : '' } });
+        text: lemma.value, meaning: m, note: note.value, sentence: sentence.value, translation: translation.value } });
       current = res.lemma;
       $('result').replaceChildren(el('p', { class: 'ok' }, `已加入「${res.entry.display}」，开始复习。`), existingView(res));
       load();
     } finally { submit.disabled = false; }
   } }, '加入生词并开始复习');
+  // The AI only fills the form: the user checks it and then adds it with the button above.
+  const fill = el('button', { onclick: async () => {
+    fill.disabled = submit.disabled = true;
+    status.textContent = 'AI 补全中…';
+    try {
+      const d = await api('/api/manual/draft', { method: 'POST', body: { text: lemma.value, sentence: sentence.value } });
+      lemma.value = d.text;
+      meaning.value = d.meaning;
+      if (d.note) note.value = d.note;
+      if (d.translation) translation.value = d.translation;
+      status.textContent = '已填好，请检查、修改后再加入。';
+    } catch (e) {
+      status.textContent = '';
+    } finally { fill.disabled = submit.disabled = false; }
+  } }, 'AI 补全');
   return el('div', {},
     el('p', {}, `词库里还没有「${r.lemma}」。`),
     dictLine(r),
     el('div', { class: 'form' },
-      field(isWord ? '单词' : '短语', lemma),
+      field(r.kind === 'word' ? '单词' : '短语', lemma),
       field('释义', meaning),
       field('笔记', note),
       field('例句', sentence),
-      isWord ? field('相关短语', phrase) : null,
-      isWord ? field('短语释义', phraseMeaning) : null),
-    el('p', { class: 'hint' }, '填了例句又没改释义的话，释义会在下次给文章生成讲解时按例句语境补上，同时补例句翻译。'),
-    submit);
+      field('例句翻译', translation)),
+    el('p', { class: 'hint' }, '可以自己填，也可以先填好例句再点“AI 补全”（按例句语境写释义和翻译），检查后再加入。'
+      + '都不填的话，释义会在下次给文章生成讲解时补上。'),
+    el('div', { class: 'row' }, submit, fill, status));
 }
 
 function existingView(r) {

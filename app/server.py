@@ -77,8 +77,12 @@ class ManualIn(BaseModel):
     meaning: str = ""
     note: str = ""
     sentence: str = ""
-    phrase: str = ""
-    phrase_meaning: str = ""
+    translation: str = ""
+
+
+class DraftIn(BaseModel):
+    text: str
+    sentence: str = ""
 
 
 class SentenceIn(BaseModel):
@@ -550,10 +554,24 @@ def user_app(settings: Settings, dictionary: Dictionary, ask, mcp) -> FastAPI:
         with db() as conn:
             try:
                 eid = manual.add(conn, dictionary, body.text, body.meaning, body.note,
-                                 body.sentence, body.phrase, body.phrase_meaning)
+                                 body.sentence, body.translation)
             except ValueError as e:
                 raise HTTPException(400, str(e))
             return manual.lookup(conn, dictionary, vocab.get_entry(conn, eid)["text"])
+
+    @app.post("/api/manual/draft")
+    def manual_draft(body: DraftIn):
+        """The AI fills in the add form; nothing is saved until the user adds it. Blocks."""
+        if not step:
+            raise HTTPException(400, "AI 没有开启")
+        try:
+            return step.draft(body.text, body.sentence)
+        except Busy:
+            raise HTTPException(409, "正在补全这一条")
+        except ai.AIError as e:
+            raise HTTPException(502, str(e))
+        except ValueError as e:
+            raise HTTPException(400 if not body.text.strip() else 502, str(e))
 
     @app.post("/api/entries/{entry_id}/sentences")
     def add_sentence(entry_id: int, body: SentenceIn):

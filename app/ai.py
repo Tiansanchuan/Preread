@@ -23,7 +23,7 @@ from .prep_import import KINDS, POINT_KINDS
 
 PROMPTS = Path(__file__).parent / "prompts"
 MODELS = {"words": "sonnet", "phrases": "opus", "ocr": "sonnet", "meanings": "sonnet", "translate": "sonnet",
-          "phrase": "sonnet"}
+          "phrase": "sonnet", "draft": "sonnet"}
 TIMEOUT = 900
 OCR_BATCH = 10  # pages per call
 SPLIT_ABOVE, PART_CHARS, CONTEXT_CHARS = 12000, 8000, 500  # a longer article is searched for phrases in parts
@@ -60,6 +60,7 @@ SCHEMAS = {
         phrases=_arr(_obj(text=_S, words=_arr(_S), kind={"type": "string", "enum": sorted(KINDS)}, rank=_I, **_EXPLAIN)),
         senses=_arr(_obj(word=_S, rank=_I, **_EXPLAIN))),
     "ocr": _obj(markdown=_S),
+    "draft": _obj(text=_S, meaning=_S, note=_S, sentence_zh=_S),
     "meanings": _obj(items=_arr(_obj(id=_I, meaning=_S, note=_S, sentence_zh=_S))),
     "phrase": _obj(text=_S, words=_arr(_S), kind={"type": "string", "enum": sorted(KINDS)}, meaning=_S, note=_S,
                    sentence_zh=_S, saved=_I),
@@ -311,6 +312,11 @@ def ocr(ask, images) -> str:
 
 def meanings(ask, items: list[dict]) -> list[dict]:
     return ask("meanings", json.dumps(items, ensure_ascii=False))["items"]
+
+
+def draft(ask, source: str) -> dict:
+    """A filled-in add form for a word or phrase the user typed on the vocab page (manual.draft_input)."""
+    return _timed(ask, "draft", "draft", source)
 
 
 def phrase(ask, source: str) -> dict:

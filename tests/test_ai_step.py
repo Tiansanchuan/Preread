@@ -386,3 +386,36 @@ def test_selected_words_go_in_batches_with_the_whole_article():
     assert sorted(x for m, _, _ in inputs for x in m) == lemmas
     assert all(body == src.partition("\n## Sentences\n")[2] for _, body, _ in inputs)
     assert len(result["drop"]) == len(result["lemma_fix"]) == 4 and len(result["words"]) == 50
+
+
+# ---------- the vocab page's add form, filled in by the AI ----------
+
+
+def test_draft_fills_the_form_and_saves_nothing(tmp_path):
+    calls = []
+
+    def ask(task, text, images=()):
+        calls.append((task, text))
+        return {"text": "take into account", "meaning": "考虑到", "note": "", "sentence_zh": "他们考虑了风险。"}
+    c = TestClient(create_app(Settings(root=tmp_path), lambda *_: ask))
+    r = c.post("/api/manual/draft", json={"text": " took into  account ", "sentence": "They took the risk into account."})
+    assert r.json() == {"text": "take into account", "meaning": "考虑到", "note": "", "translation": "他们考虑了风险。"}
+    assert calls == [("draft", "## Entry\ntook into account\n\n## Sentence\nThey took the risk into account.\n")]
+    assert c.get("/api/lookup", params={"q": "take into account"}).json()["entry"] is None
+
+    r = c.post("/api/manual", json={"text": "take into account", "meaning": "考虑到", "sentence": "They took the risk into account.",
+                                    "translation": "他们考虑了风险。"})
+    occ = r.json()["entry"]["occurrences"]
+    assert [(o["sentence"], o["translation"]) for o in occ] == [("They took the risk into account.", "他们考虑了风险。")]
+
+
+def test_draft_without_a_sentence_has_no_translation_and_errors_are_reported(tmp_path):
+    answer = {"text": "", "meaning": "缓解", "note": "", "sentence_zh": "x"}
+    c = TestClient(create_app(Settings(root=tmp_path), lambda *_: lambda task, text, images=(): answer))
+    assert c.post("/api/manual/draft", json={"text": "mitigate"}).json() == \
+        {"text": "mitigate", "meaning": "缓解", "note": "", "translation": ""}
+    assert c.post("/api/manual/draft", json={"text": "  "}).status_code == 400
+    answer.pop("meaning")
+    assert c.post("/api/manual/draft", json={"text": "mitigate"}).status_code == 502
+    assert TestClient(create_app(Settings(root=tmp_path / "b"))).post(
+        "/api/manual/draft", json={"text": "mitigate"}).status_code == 400
