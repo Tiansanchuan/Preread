@@ -38,24 +38,10 @@ function el(tag, attrs = {}, ...children) {
 // stuck "speaking" or paused after the page was in the background, and an utterance nothing holds can be
 // collected. So: cancel only what is playing, resume, keep a reference, and if it has not started within
 // a second, reset and say it once more (mcp_card.html has the same code).
-// iOS treats a page's sound as "ambient", which the silent switch mutes. Asking for a "playback" session,
-// and playing a short silence from an <audio> element in the same click, may make it play anyway.
-// Untested whether it reaches speech synthesis; it pauses other apps' music, like a media player.
-const SILENCE = 'data:audio/wav;base64,UklGRrQBAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YZABAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICA';
-let silence = null;
-function playbackSession() {
-  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (_) {}
-  try {
-    silence = silence || new Audio(SILENCE);
-    silence.play().catch(() => {});
-  } catch (_) {}
-}
-
 let speaking = null;
 function speak(text) {
   const s = window.speechSynthesis;
   if (!s) return;
-  playbackSession();
   const say = (retry) => {
     const u = new SpeechSynthesisUtterance(text);
     u.lang = 'en-US';

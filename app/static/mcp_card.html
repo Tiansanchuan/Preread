@@ -30,21 +30,10 @@ function el(tag, cls, text) {
   return n;
 }
 
-// The same as playbackSession() and speak() in common.js: see there why iOS needs this.
-const SILENCE = 'data:audio/wav;base64,UklGRrQBAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YZABAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICA';
-let silence = null;
-function playbackSession() {
-  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (_) {}
-  try {
-    silence = silence || new Audio(SILENCE);
-    silence.play().catch(() => {});
-  } catch (_) {}
-}
-
+// The same as speak() in common.js: see there why iOS needs this.
 let speaking = null;
 function speak(text) {
   const s = speechSynthesis;
-  playbackSession();
   const say = (retry) => {
     const u = new SpeechSynthesisUtterance(text);
     u.lang = 'en-US';

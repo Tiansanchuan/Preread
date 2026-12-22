@@ -17,7 +17,7 @@ from .config import DAILY_REVIEW_LIMIT
 from .db import connect
 
 CARD = Path(__file__).parent / "static" / "mcp_card.html"
-CARD_URI = "ui://preread/card-v4.html"  # hosts cache by address: raise the version when the page changes
+CARD_URI = "ui://preread/card-v3.html"  # hosts cache by address: raise the version when the page changes
 
 INSTRUCTIONS = """\
 Preread is the user's personal English vocabulary. The user is a Chinese speaker; explain in Chinese.
