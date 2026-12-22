@@ -5,7 +5,7 @@
 ## 安装（一次）
 ```bash
 python -m venv .venv
-.venv/Scripts/python -m pip install -r requirements.txt
+.venv/Scripts/python -m pip install -r requirements-dev.txt
 .venv/Scripts/python -m spacy download en_core_web_sm
 .venv/Scripts/python scripts/build_ecdict.py      # 下载并构建离线词典
 ```
