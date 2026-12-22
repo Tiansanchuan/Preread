@@ -32,7 +32,7 @@ All commands use the venv interpreter (Windows paths; `.venv/bin/python` on Linu
 
 Setup: `pip install -r requirements.txt`, then `python -m spacy download en_core_web_sm`, then build ECDICT. There is no linter or build step.
 
-The running server does not reload. **After every change to backend (Python) code, restart the local server yourself** (port 8765, same arguments as before) as a background task inside Claude Code, never in a new window, and check that it answers; static files only need a browser refresh. A page that is newer than the running server can break, so restart after changing both.
+The running server does not reload: a backend (Python) change takes effect only after a restart, while static files only need a browser refresh. **Do not restart the local server after a change** unless the user asks. When you do start it, run it as a background task inside Claude Code (port 8765, same arguments as before), never in a new window, and check that it answers.
 
 **Commit by yourself**: when a part of the code changes is finished and its tests pass, commit it to the local branch without asking, one commit per topic. Push to GitHub only when the user asks.
 
