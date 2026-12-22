@@ -34,14 +34,28 @@ function el(tag, attrs = {}, ...children) {
   return node;
 }
 
+// iOS Safari sometimes stays silent: a speak() right after cancel() can be dropped, the synthesizer can stay
+// stuck "speaking" or paused after the page was in the background, and an utterance nothing holds can be
+// collected. So: cancel only what is playing, resume, keep a reference, and if it has not started within
+// a second, reset and say it once more (mcp_card.html has the same code).
+let speaking = null;
 function speak(text) {
-  if (typeof window.speechSynthesis === 'undefined') return;
-  try {
+  const s = window.speechSynthesis;
+  if (!s) return;
+  const say = (retry) => {
     const u = new SpeechSynthesisUtterance(text);
     u.lang = 'en-US';
-    speechSynthesis.cancel();
-    speechSynthesis.speak(u);
-  } catch (_) {}
+    speaking = u;
+    if (retry || s.speaking || s.pending) s.cancel();
+    s.resume();
+    s.speak(u);
+    if (!retry) {
+      let started = false;
+      u.onstart = () => { started = true; };
+      setTimeout(() => { if (!started && speaking === u) say(true); }, 1000);
+    }
+  };
+  try { say(false); } catch (_) {}
 }
 
 function nav(active) {
