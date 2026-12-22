@@ -30,24 +30,11 @@ function el(tag, cls, text) {
   return n;
 }
 
-// The same as speak() in common.js: see there why iOS needs this.
-let speaking = null;
 function speak(text) {
-  const s = speechSynthesis;
-  const say = (retry) => {
-    const u = new SpeechSynthesisUtterance(text);
-    u.lang = 'en-US';
-    speaking = u;
-    if (retry || s.speaking || s.pending) s.cancel();
-    s.resume();
-    s.speak(u);
-    if (!retry) {
-      let started = false;
-      u.onstart = () => { started = true; };
-      setTimeout(() => { if (!started && speaking === u) say(true); }, 1000);
-    }
-  };
-  try { say(false); } catch (_) {}
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = 'en-US';
+  speechSynthesis.cancel();
+  speechSynthesis.speak(u);
 }
 
 function show(data) {
