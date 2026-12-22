@@ -13,7 +13,7 @@ The learner has lived in the US for years and reads well, but misses idiomatic A
 - `slang`: informal/colloquial American usage (take a hike);
 - `expression`: fixed functional expressions (as such, at scale).
 
-NEVER include noun compounds or technical terms whose meaning is just the sum of their parts (access control, batch insert, reference count, lock contention), and never a single word (that is a sense). `text` is the base form (fall back, not falling back); `words` are the lemmas of each word in `text`, in order.
+NEVER include noun compounds or technical terms whose meaning is just the sum of their parts (access control, batch insert, reference count, lock contention), and never a single word (that is a sense). `text` is the base form without this sentence's own objects (fall back, not falling back; put together, not put together a team); `words` are the lemmas of each word in `text`, in order.
 
 `senses`: common, everyday words used here in a sense other than the one a learner knows first (novel = 新颖的, not 小说; a software build; a mirror site; a cap on spending). Technical senses of everyday words count. Leave out the basic terms of computing (commit, clone, thread, string, frame, root directory, run or launch a program). Leave out words used in their ordinary sense and words that are rare in every sense. `word` is the lemma. Say in `note` what the familiar sense is.
 

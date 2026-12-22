@@ -188,3 +188,11 @@ def test_article_deleted_during_the_call(tmp_path, store):
         return answer()
     AIStep(store, db, Dictionary(tmp_path / "none.db"), ask).translate(slug, FIGURE)
     assert not store.exists(slug)
+
+
+def test_a_point_names_similar_saved_phrases(store, conn, slug):
+    vocab.add_phrase(conn, "figure something out quickly".split(), "learning", "很快弄明白",
+                     display="figure something out quickly")
+    workflow.save_translation(store, conn, slug, FIGURE, answer(point("phrase", "figure out")))
+    p, = points(store, conn, slug, FIGURE)
+    assert (p["id"], p["similar"]) == (None, ["figure something out quickly"])

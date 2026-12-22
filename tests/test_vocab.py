@@ -87,3 +87,17 @@ def test_add_sense_after_delete(conn):
     e = vocab.get_entry(conn, s3)
     assert e["text"] == "novel#3"
     assert e["meaning"] == "第三"
+
+
+def test_similar_phrases(conn):
+    from app import vocab
+    team = vocab.add_phrase(conn, "put together a team".split(), "new")
+    grant = vocab.add_phrase(conn, "take someone for grant".split(), "new")
+    vocab.add_phrase(conn, "give up".split(), "new")
+    ids = lambda words, **kw: [p["id"] for p in vocab.similar_phrases(conn, words.split(), **kw)]
+    assert ids("put together") == [team]
+    assert ids("put together a great team") == []  # words in between don't count
+    assert ids("take for grant") == [grant]
+    assert ids("give it up") == []
+    assert ids("put together a team", exclude={team}) == []
+    assert ids("put up") == []

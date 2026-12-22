@@ -17,7 +17,7 @@ from .config import DAILY_REVIEW_LIMIT
 from .db import connect
 
 CARD = Path(__file__).parent / "static" / "mcp_card.html"
-CARD_URI = "ui://preread/card-v2.html"  # hosts cache by address: raise the version when the page changes
+CARD_URI = "ui://preread/card-v3.html"  # hosts cache by address: raise the version when the page changes
 
 INSTRUCTIONS = """\
 Preread is the user's personal English vocabulary. The user is a Chinese speaker; explain in Chinese.
@@ -36,7 +36,8 @@ call get_due_words with `extra` true, and `limit` if the user named a number; re
 
 Adding: call add_word only when the user asks to add something. Pass `sentence` only if the user gave it; never
 invent one. If `added` is false, the entry already existed and nothing changed: say only that.
-If `in_dict` is false, ask the user to check the spelling.
+If `in_dict` is false, ask the user to check the spelling. If `similar` is returned, nothing was added: tell the user
+which saved phrases are close and ask whether to add it anyway; only on their yes call add_word again with `force` true.
 
 Updating: call update_word only when the user asks to change an entry. First call it with only `id` (or `text`) to see
 all its sentences with their ids. Change only what the user asked for. A new meaning, note or sentence must come
@@ -94,12 +95,16 @@ def build(db_path, dictionary) -> MCPServer:
 
     @ui.tool(resource_uri=CARD_URI, annotations=writes)
     def add_word(text: Annotated[str, Field(max_length=100)], meaning: str = "", note: str = "",
-                 sentence: str = "", sentence_zh: str = "") -> dict[str, Any]:
+                 sentence: str = "", sentence_zh: str = "", force: bool = False) -> dict[str, Any]:
         """Look up a word or phrase in the vocabulary; add it only if it is missing, due for review today.
+        Write a phrase as it should be shown (take someone/something for granted).
         An existing entry is returned unchanged (`added` is false). The user already sees the word, its phonetic
         and meaning in a card: do not restate them, only say whether it was added or already there. `meaning`: short Chinese meaning;
-        `note`: usage, in Chinese; `sentence`: where the user met it; `sentence_zh`: its Chinese translation."""
-        raw = " ".join(text.lower().split())
+        `note`: usage, in Chinese; `sentence`: where the user met it; `sentence_zh`: its Chinese translation.
+        If `similar` is returned, nothing was added: saved phrases contain this one or are part of it. `force`: add
+        it anyway; only after the user said so."""
+        written = " ".join(text.split())
+        raw = written.lower()
         if not raw:
             raise ToolError("请输入单词")
         with lock, db() as conn:
@@ -110,8 +115,12 @@ def build(db_path, dictionary) -> MCPServer:
             e = found["entry"] or (None if phrase else vocab.find(conn, "word", word))
             if e:
                 return {"added": False, "in_dict": found["in_dict"], "entry": _entry(conn, dictionary, e["id"])}
+            similar = vocab.similar_phrases(conn, found["lemma"].split()) if phrase and not force else []
+            if similar:
+                return {"added": False, "in_dict": found["in_dict"],
+                        "similar": [_entry(conn, dictionary, p["id"]) for p in similar]}
             if phrase:
-                eid = manual.add_phrase(conn, dictionary, raw, meaning, note)
+                eid = manual.add_phrase(conn, dictionary, written, meaning, note)
             else:
                 eid = manual.add(conn, dictionary, word, meaning, note)
             if sentence.strip():

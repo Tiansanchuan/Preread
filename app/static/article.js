@@ -258,6 +258,7 @@ function studyCard(c, showNote, actions) {
   const toggle = el('button', { class: 'toggle', title: '展开 / 收起' });
   const details = el('div', { class: 'details' },
     c.badge ? el('div', {}, el('span', { class: 'badge' }, c.badge)) : null,
+    c.similar?.length ? el('div', { class: 'hint' }, `词库里还有相近的：${c.similar.join('；')}，可以到生词本删掉一条`) : null,
     c.example ? exampleNode(c.example, c.marks) : null,
     c.zh ? el('div', { class: 'ex-zh' }, c.zh) : null,
     showNote && c.note ? el('div', { class: 'note' }, c.note) : null,
@@ -422,7 +423,8 @@ function translationCard(n) {
     t.structure ? el('div', { class: 'hint' }, `句子结构：${t.structure}`) : null,
     // before the AI was asked: only what the user still learns; the index is the server's
     t.points.map((p, i) => !t.detailed && !['new', 'learning'].includes(p.state) ? null : el('div', { class: 'point' },
-      el('div', {}, el('b', {}, p.text), ` ${p.meaning}`, p.note ? el('div', { class: 'note' }, p.note) : null),
+      el('div', {}, el('b', {}, p.text), ` ${p.meaning}`, p.note ? el('div', { class: 'note' }, p.note) : null,
+        p.similar?.length ? el('div', { class: 'hint' }, `词库里已有相近的：${p.similar.join('；')}`) : null),
       p.state === 'learning' ? el('span', { class: 'badge st-learning' }, '✓ 正在学')
         : el('button', { title: p.state ? `词库里已有（${STATE_ZH[p.state]}），不会重复添加` : null, onclick: learn(i) }, '加入学习'))),
     ...(wait ? progress : t.detailed ? [] : [el('div', { class: 'actions' }, el('button', { class: 'link',

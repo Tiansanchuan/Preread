@@ -76,7 +76,7 @@ Each article is a folder `reading/<slug>/` of JSON files, not DB rows. A stage i
 
 **DB** (`db.py`): integer IDs, **no foreign keys**; application code deletes dependent rows itself (`vocab.delete_entry`). Migrations run in `_migrate` on every connect and are gated by `PRAGMA user_version`.
 
-Entry types are `word` / `phrase` / `sense`. A phrase's `text` holds its lemmas (`the chip be down`), for matching only; `display` is how it is written (`the chips are down`), empty when nobody gave a spelling. Show entries through `vocab.display_text`. States:
+Entry types are `word` / `phrase` / `sense`. A phrase's `text` holds its lemmas (`the chip be down`), for matching only; `display` is how it is written (`the chips are down`), empty when nobody gave a spelling. Show entries through `vocab.display_text`. Every way of adding a phrase passes the written form as `display`; of `a/b` alternatives only the first goes into `text`. The read and study pages name similar saved phrases, so the user can delete one. States:
 
 | State | UI | Meaning |
 |---|---|---|
@@ -122,7 +122,7 @@ Each user chooses provider and model on `/settings`; the choice is kept in their
 **MCP** (`mcp_server.py`, off unless `serve --mcp`): tools for the user's ChatGPT on `/mcp`, in the same process. `--mcp HOST` serves it as `https://HOST/mcp` and needs a password; plain `--mcp` is for this computer.
 - `get_due_words`: the same queue as the review page. `extra` gives `limit` more past the daily limits; when today's words are done, the card has the review page's "我还要学" button, which sends that request as the user's chat message (`ui/message`).
 - `rate_review`: refuses an entry that is not due, so a retry counts once.
-- `add_word`: looks up first; an existing entry is returned unchanged, unlike the vocab page.
+- `add_word`: looks up first; an existing entry is returned unchanged, unlike the vocab page. A phrase close to a saved one (`vocab.similar_phrases`: one contains the other side by side, articles and placeholders left out) is not added: it returns `similar`, and ChatGPT asks the user before calling again with `force`.
 - `update_word`: changes an existing entry (by id or text): meaning, note, deletes sentences by id, adds one. With nothing to change it returns the entry with all its sentences and their ids; it never adds an entry.
 - `get_due_words` and `add_word` also show a card in the chat (MCP Apps, `static/mcp_card.html`) with phonetics and a read-aloud button. `INSTRUCTIONS` and the tool descriptions tell ChatGPT to leave the card as it is and not restate it. Raise the version in `CARD_URI` when that page changes.
 

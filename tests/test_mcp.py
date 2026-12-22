@@ -273,3 +273,23 @@ def test_over_http(tmp_path):
             async with Client(url + "/mcp") as c:
                 return await c.call_tool("get_due_words", {})
         assert asyncio.run(go()).structured_content == {"due_count": 0, "waiting": 0, "words": []}
+
+
+def test_phrase_is_shown_as_written(env):
+    e = env.ok("add_word", text="Take  someone/something for granted")["entry"]
+    assert e["text"] == "Take someone/something for granted"
+    with env.conn() as c:
+        assert vocab.get_entry(c, e["id"])["text"] == "take someone for granted"
+    assert [w["display"] for w in env.ok("get_due_words")["words"]] == ["Take someone/something for granted"]
+    assert not env.ok("add_word", text="take someone for granted")["added"]
+
+
+def test_similar_phrase_needs_force(env):
+    first = env.ok("add_word", text="put together a team")["entry"]
+    before = env.dump()
+    r = env.ok("add_word", text="put together")
+    assert not r["added"] and "entry" not in r
+    assert [s["id"] for s in r["similar"]] == [first["id"]]
+    assert env.dump() == before
+    r = env.ok("add_word", text="put together", force=True)
+    assert r["added"] and r["entry"]["text"] == "put together"

@@ -1,4 +1,6 @@
 """Words, phrases and example sentences the user adds by hand on the vocab page."""
+import re
+
 from .db import now_iso
 from . import judgments, review, vocab
 from .textproc import _suffix_candidates, get_nlp, refine_lemma
@@ -10,9 +12,13 @@ def _short(translation: str) -> str:
     return "；".join(l.strip() for l in translation.split("\n")[:2] if l.strip())
 
 
+_ALTERNATIVES = re.compile(r"\s*/\s*[\w'’-]+")
+
+
 def lemmas(dictionary, text) -> list[str]:
-    """Base forms of the words in `text` (mitigated → mitigate, took into account → take into account)."""
-    toks = [t for t in get_nlp()(text.strip()) if t.is_alpha]
+    """Base forms of the words in `text` (mitigated → mitigate, took into account → take into account). Of
+    alternatives only the first counts: take someone/something for granted → take someone for grant."""
+    toks = [t for t in get_nlp()(_ALTERNATIVES.sub("", text.strip())) if t.is_alpha]
     words = set()
     for t in toks:
         f = t.text.lower()
@@ -79,12 +85,14 @@ def _add_sentence(conn, eid, sentence, translation=""):
 
 
 def add_phrase(conn, dictionary, text, meaning="", note="", sentence="", word_id=None) -> int:
-    lem = lemmas(dictionary, text) or text.lower().split()
+    """`text` as the user wrote it is what is shown; its lemmas are what is matched."""
+    text = " ".join(text.split())
+    lem = lemmas(dictionary, text.lower()) or text.lower().split()
     if len(lem) < 2:
         raise ValueError("短语至少要两个词")
     key = " ".join(lem)
     existing = vocab.find(conn, "phrase", key)
-    pid = vocab.add_phrase(conn, lem, "new", meaning=meaning.strip(), note=note.strip())
+    pid = vocab.add_phrase(conn, lem, "new", meaning=meaning.strip(), note=note.strip(), display=text)
     if existing:
         _touch_created(conn, pid)
         if meaning.strip() and not existing["meaning"]:
@@ -99,11 +107,11 @@ def add_phrase(conn, dictionary, text, meaning="", note="", sentence="", word_id
 
 def add(conn, dictionary, text, meaning="", note="", sentence="", phrase="", phrase_meaning="") -> int:
     """Add a word (or a phrase) as something to learn. An existing entry is re-filed under today."""
+    if len(text.split()) > 1:
+        return add_phrase(conn, dictionary, text, meaning, note, sentence)
     text = " ".join(text.lower().split())
     if not text:
         raise ValueError("请输入单词")
-    if len(text.split()) > 1:
-        return add_phrase(conn, dictionary, text, meaning, note, sentence)
     e = vocab.find(conn, "word", text)
     eid = vocab.create_entry(conn, "word", text, "new", meaning=meaning.strip(), note=note.strip())
     if e:

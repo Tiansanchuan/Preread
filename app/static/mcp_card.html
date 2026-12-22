@@ -39,10 +39,12 @@ function speak(text) {
 
 function show(data) {
   // get_due_words: never show the meaning here, the user has not answered yet
-  const words = data.entry
-    ? [{ text: data.entry.text, phonetic: data.entry.phonetic, meaning: data.entry.meaning }]
+  // add_word: the entry, or the saved phrases close to the one asked for
+  const entries = data.entry ? [data.entry] : data.similar;
+  const words = entries
+    ? entries.map((e) => ({ text: e.text, phonetic: e.phonetic, meaning: e.meaning }))
     : (data.words || []).map((w) => ({ text: w.display, phonetic: w.phonetic, example: w.example }));
-  main.replaceChildren(...words.map((w) => {
+  main.replaceChildren(...(data.similar ? [el('div', 'ex', '还没有添加，词库里已有相近的短语：')] : []), ...words.map((w) => {
     const row = el('div', 'word', ''), head = el('div', 'head', '');
     head.append(el('b', '', w.text));
     if (w.phonetic) head.append(el('span', 'phon', `/${w.phonetic}/`));

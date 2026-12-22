@@ -143,6 +143,29 @@ def all_phrases(conn):
     return [dict(r) for r in conn.execute("SELECT * FROM entries WHERE type='phrase' ORDER BY id")]
 
 
+FILLERS = frozenset("a an the one someone somebody something sb sth one's someone's somebody's "
+                    "my your his her its our their".split())
+
+
+def phrase_key(words) -> str:
+    """Phrases that differ only in articles and placeholders are the same: (the) chips are down."""
+    return " ".join([w for w in words if w not in FILLERS]) or " ".join(words)
+
+
+def similar_phrases(conn, words, exclude=(), phrases=None) -> list[dict]:
+    """Saved phrases that contain `words` side by side, or are contained in them, once articles and placeholders are
+    left out (put together ~ put together a team). The shorter one needs two words; words in between don't count."""
+    key = phrase_key(words).split()
+    out = []
+    for p in all_phrases(conn) if phrases is None else phrases:
+        other = phrase_key(p["text"].split()).split()
+        short, long_ = sorted((key, other), key=len)
+        if p["id"] not in exclude and len(short) >= 2 and any(
+                long_[i:i + len(short)] == short for i in range(len(long_) - len(short) + 1)):
+            out.append(p)
+    return out
+
+
 def all_senses(conn) -> list[tuple[str, str]]:
     """(word, meaning) of every saved sense."""
     return [tuple(r) for r in conn.execute("SELECT w.text, s.meaning FROM entries s JOIN entries w ON w.id=s.parent_id"

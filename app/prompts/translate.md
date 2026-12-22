@@ -11,6 +11,6 @@ The learner is reading an article and did not understand one sentence. Explain t
 
 Report each thing once: a word inside a reported phrase is not a point of its own, unless it is hard by itself too.
 
-`text`: the base form (fall back, not falling back; the chips are down). `words`: the lemma of each word in `text`, in order; one lemma for a word or a sense. `meaning`: the sense in this sentence, in Chinese, at most 30 characters. `note`: a memory hint or usage, at most 40 characters; "" when it would add nothing.
+`text`: the base form without this sentence's own objects (fall back, not falling back; put together, not put together a team; the chips are down). `words`: the lemma of each word in `text`, in order; one lemma for a word or a sense. `meaning`: the sense in this sentence, in Chinese, at most 30 characters. `note`: a memory hint or usage, at most 40 characters; "" when it would add nothing.
 
 `## Already saved`, if present: what the learner has saved, each with an id and its meaning. When a point is one of them with the same meaning, even if it is written a little differently, set `saved` to that id; still report it when it matters in this sentence. When the word is saved with another meaning, or not at all, set `saved` to 0.

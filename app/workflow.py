@@ -402,6 +402,8 @@ def study_view(store, conn, slug, dictionary) -> dict:
 
     sense_info = dictionary.lookup_many([c["word"] for c in clean["senses"]])
 
+    saved = vocab.all_phrases(conn)
+
     def items(kind):
         out = []
         for i, c in enumerate(clean[kind + "s"]):
@@ -409,7 +411,10 @@ def study_view(store, conn, slug, dictionary) -> dict:
             if e is None:  # deleted on the vocab page
                 continue
             lemmas = set(c["words"]) if kind == "phrase" else {c["word"]}
-            shown = ({"text": vocab.display_text(conn, e)} if kind == "phrase"
+            shown = ({"text": vocab.display_text(conn, e), "similar": [
+                         vocab.display_text(conn, x)
+                         for x in vocab.similar_phrases(conn, e["text"].split(), exclude={e["id"]}, phrases=saved)]}
+                     if kind == "phrase"
                      else {"phonetic": (sense_info.get(c["word"].lower()) or {}).get("phonetic", "")})
             out.append({**c, **shown, "id": e["id"], "state": e["state"], "example": _sentence_text(sentences, c["sentence"]),
                         "marks": _marks(paras, tokens, sentences, c["sentence"], lemmas)})
@@ -765,7 +770,8 @@ def _selected_tokens(store, slug, para, start, end) -> list[dict]:
 def add_user_phrase(store, conn, slug, para, start, end) -> int:
     """The selected words as they are, without the AI."""
     toks = _selected_tokens(store, slug, para, start, end)
-    eid = vocab.add_phrase(conn, [t["l"] for t in toks], "new")
+    text = next(p["text"] for p in store.read_json(slug, "doc.json")["paragraphs"] if p["id"] == para)
+    eid = vocab.add_phrase(conn, [t["l"] for t in toks], "new", display=" ".join(text[toks[0]["s"]:toks[-1]["e"]].split()))
     sentence = _sentence_text(store.read_json(slug, "sentences.json"), toks[0]["n"])
     if sentence:
         vocab.add_occurrence(conn, eid, store.meta(slug)["title"], sentence, _known_zh(store, conn, slug, toks[0]["n"]))
@@ -775,13 +781,7 @@ def add_user_phrase(store, conn, slug, para, start, end) -> int:
 
 # ---------- translating one sentence ----------
 
-_FILLERS = frozenset("a an the one someone somebody something sb sth one's someone's somebody's "
-                     "my your his her its our their".split())
-
-
-def _phrase_key(words) -> str:
-    """Phrases that differ only in articles and placeholders are the same: (the) chips are down."""
-    return " ".join([w for w in words if w not in _FILLERS]) or " ".join(words)
+_phrase_key = vocab.phrase_key
 
 
 def _sentence_tokens(store, slug, sid) -> tuple[str, list[dict]]:
@@ -911,13 +911,16 @@ def translations_view(store, conn, slug) -> dict:
     """{sentence id: translation}; every point with the id and state of its entry, None when it has none.
     detailed: the user asked the AI about this very sentence; the others were translated on the way."""
     out = _translated_on_the_way(store, conn, slug)
-    phrases = _phrases_by_key(conn)
+    saved = vocab.all_phrases(conn)
+    phrases = {_phrase_key(p["text"].split()): p for p in reversed(saved)}
     local = store.read_json(slug, "local_senses.json", [])
     for sid, t in store.read_json(slug, "translations.json", {}).items():
         points = []
         for p in t["points"]:
             e = _point_entry(conn, p, int(sid), phrases, local)
-            points.append({**p, "id": e["id"] if e else None, "state": e["state"] if e else None})
+            similar = [] if e or p["kind"] != "phrase" else vocab.similar_phrases(conn, p["words"], phrases=saved)
+            points.append({**p, "id": e["id"] if e else None, "state": e["state"] if e else None,
+                           "similar": [vocab.display_text(conn, x) for x in similar]})
         have = {p["id"] for p in points}
         points += [p for p in out.get(sid, {}).get("points", []) if p["id"] not in have]
         out[sid] = {**t, "points": points, "detailed": True}
