@@ -77,6 +77,14 @@ def test_card_is_linked_and_served(env):
     assert page.mime_type == "text/html;profile=mcp-app" and "speechSynthesis" in page.text
 
 
+def test_old_card_addresses_serve_the_current_page(env):
+    async def go():
+        async with Client(env.server) as c:
+            return [(await c.read_resource(f"ui://preread/card-v{v}.html")).contents[0].text
+                    for v in range(1, mcp_server.CARD_VERSION + 1)]
+    assert set(asyncio.run(go())) == {mcp_server.CARD.read_text(encoding="utf-8")}
+
+
 def test_phonetic_is_returned(env, monkeypatch):
     real = env.dictionary.lookup
     monkeypatch.setattr(env.dictionary, "lookup", lambda w: {**(real(w) or {}), "phonetic": "ipa-" + w})

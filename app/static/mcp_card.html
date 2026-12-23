@@ -19,7 +19,7 @@
 <div id="main"></div>
 <script>
 // Shown inside ChatGPT (MCP Apps): words with their phonetics and a button that reads them aloud.
-// After a change here, raise the version in CARD_URI (mcp_server.py): hosts cache this page by its address.
+// After a change here, raise CARD_VERSION (mcp_server.py): hosts cache this page by its address.
 const main = document.getElementById('main');
 const send = (m) => parent.postMessage({ jsonrpc: '2.0', ...m }, '*');
 

@@ -17,7 +17,11 @@ from .config import DAILY_REVIEW_LIMIT
 from .db import connect
 
 CARD = Path(__file__).parent / "static" / "mcp_card.html"
-CARD_URI = "ui://preread/card-v3.html"  # hosts cache by address: raise the version when the page changes
+# Hosts cache the page by its address: raise the version when the page changes, also when undoing a change.
+# They cache the tool list too and may ask for an older address, so every version so far serves the current page.
+CARD_VERSION = 5
+CARD_URIS = [f"ui://preread/card-v{v}.html" for v in range(1, CARD_VERSION + 1)]
+CARD_URI = CARD_URIS[-1]
 
 INSTRUCTIONS = """\
 Preread is the user's personal English vocabulary. The user is a Chinese speaker; explain in Chinese.
@@ -60,8 +64,10 @@ def _entry(conn, dictionary, entry_id, sentences=3) -> dict:
 
 def build(db_path, dictionary) -> MCPServer:
     ui = Apps()
-    ui.add_html_resource(CARD_URI, CARD.read_text(encoding="utf-8"), title="Preread", prefers_border=True,
-                         csp=ResourceCsp(connect_domains=[], resource_domains=[]))
+    page = CARD.read_text(encoding="utf-8")
+    for uri in CARD_URIS:
+        ui.add_html_resource(uri, page, title="Preread", prefers_border=True,
+                             csp=ResourceCsp(connect_domains=[], resource_domains=[]))
     writes = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=False)
     lock = threading.Lock()  # check-then-write: a retried call must not count twice
 
